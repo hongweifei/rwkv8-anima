@@ -73,7 +73,19 @@ uv sync --extra cpu    # 仅 CPU
 
 可选组在 `pyproject.toml` 中声明为两两互斥，索引策略取 `unsafe-best-match`。ROCm 轮子的元数据声明了仅 Linux 发布的 triton 依赖，已用 `tool.uv.dependency-metadata` 按实际依赖集重新声明。Apple MPS 与 Intel XPU 使用各自官方发布的 torch 轮子，装好后无需改配置。
 
-设备按 CUDA、XPU、MPS、CPU 的顺序自动选择，也可在配置里用 `device` 显式指定。混合精度由设备能力决定：CUDA 与 XPU 用 bf16（不支持时退到 fp16），MPS 用 fp16，CPU 保持 fp32；fp16 分支自动挂梯度缩放，bf16 与 fp32 走透传。WKV 分块求解在缺少三角求解算子的后端上退回通用线性求解。
+设备按 CUDA、ROCm、XPU、MPS、CPU 的顺序自动选择，也可在配置里用 `device` 显式指定。ROCm 版的 PyTorch 把 AMD 显卡暴露在 `torch.cuda` 命名空间下，设备类型同样是 `cuda`，代码用 `torch.version.hip` 区分这两个后端并在日志中标明。
+
+混合精度由设备能力决定：
+
+| 后端 | 精度 | 梯度缩放 |
+|---|---|---|
+| CUDA | bf16，不支持时 fp16 | 仅 fp16 启用 |
+| ROCm | bf16，gfx90a 以前退到 fp16 | 仅 fp16 启用 |
+| XPU | bf16，不支持时 fp16 | 仅 fp16 启用 |
+| MPS | fp16 | 启用 |
+| CPU | fp32 | 不启用 |
+
+WKV 分块求解在缺少三角求解算子的后端上退回通用线性求解。
 
 `tests/test_device.py` 在 CPU 上覆盖分词器训练、主干前向反向与批量生成，`tests/test_incremental.py` 覆盖增量推理与整段前向的一致性。
 

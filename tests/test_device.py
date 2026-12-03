@@ -4,7 +4,15 @@ from __future__ import annotations
 
 import torch
 
-from anima.device import autocast_dtype, describe_device, maybe_autocast, peak_memory, resolve_device, synchronize
+from anima.device import (
+    autocast_dtype,
+    backend_name,
+    describe_device,
+    maybe_autocast,
+    peak_memory,
+    resolve_device,
+    synchronize,
+)
 from anima.rwkv8 import AnimaConfig, AnimaLM
 from anima.tokens import TokenLayout
 from anima.vq import VQVAE
@@ -13,11 +21,19 @@ from anima.vq import VQVAE
 def test_cpu_device_reports_and_synchronizes() -> None:
     device = resolve_device("cpu")
     assert device.type == "cpu"
+    assert backend_name(device) == "CPU"
     assert describe_device(device) == "CPU"
     assert autocast_dtype(device) is None
     # 无设备可等待，调用应为空操作
     synchronize(device)
     assert peak_memory(device) == 0.0
+
+
+def test_accelerator_backend_is_named_explicitly() -> None:
+    device = resolve_device()
+    if device.type == "cuda":
+        assert backend_name(device) == ("ROCm" if torch.version.hip else "CUDA")
+        assert backend_name(device) in describe_device(device)
 
 
 def test_autocast_disabled_on_cpu() -> None:

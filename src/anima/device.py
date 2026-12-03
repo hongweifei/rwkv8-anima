@@ -27,20 +27,45 @@ def resolve_device(prefer: str = "auto") -> torch.device:
     return torch.device("cpu")
 
 
+def backend_name(device: torch.device) -> str:
+    """返回设备所属的加速后端名称，用于日志与配置核对。
+
+    ROCm 版的 PyTorch 把 AMD 显卡同样暴露在 torch.cuda 命名空间下，设备类型仍是
+    "cuda"，只能靠 torch.version.hip 区分，因此这里显式区分两个后端。
+    """
+    if device.type == "cuda":
+        return "ROCm" if torch.version.hip else "CUDA"
+    if device.type == "xpu":
+        return "XPU"
+    if device.type == "mps":
+        return "MPS"
+    return "CPU"
+
+
 def describe_device(device: torch.device) -> str:
+    backend = backend_name(device)
     if device.type == "cuda":
         properties = torch.cuda.get_device_properties(device)
-        return f"{properties.name}（{properties.total_memory / 1e9:.1f} GB，bf16={torch.cuda.is_bf16_supported()}）"
+        arch = getattr(properties, "gcnArchName", None) if torch.version.hip else None
+        suffix = f"，{arch}" if arch else ""
+        return (
+            f"{properties.name}（{backend}，{properties.total_memory / 1e9:.1f} GB，"
+            f"bf16={torch.cuda.is_bf16_supported()}{suffix}）"
+        )
     if device.type == "xpu":
         properties = torch.xpu.get_device_properties(device)
-        return f"{properties.name}（{properties.total_memory / 1e9:.1f} GB）"
+        return f"{properties.name}（{backend}，{properties.total_memory / 1e9:.1f} GB）"
     if device.type == "mps":
         return "Apple MPS"
     return "CPU"
 
 
 def autocast_dtype(device: torch.device) -> torch.dtype | None:
-    """返回该设备上混合精度应使用的目标精度，不支持时返回 None。"""
+    """返回该设备上混合精度应使用的目标精度，不支持时返回 None。
+
+    ROCm 与 CUDA 共用 "cuda" 设备类型，两者都由 torch.cuda.is_bf16_supported()
+    给出结果，ROCm 侧该函数按 gcnArchName 判断，gfx90a 及更新架构返回 True。
+    """
     if device.type == "cuda":
         return torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
     if device.type == "xpu":
