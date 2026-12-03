@@ -18,23 +18,41 @@ from torch import nn
 
 def rosa_sequence(tokens: Sequence[int]) -> list[int]:
     """对单条序列计算 ROSA 的输出，返回与输入等长、找不到匹配时为 -1 的列表。"""
-    n = len(tokens)
-    outputs = [-1] * n
-    size = 2 * n + 1
-    transitions: list[dict[int, int] | None] = [None] * size
-    suffix_link = [-1] * size
-    longest = [0] * size
-    last_seen = [-1] * size
-    transitions[0] = {}
-    current = 0
-    next_state = 1
+    state = ROSAState()
+    return [state.push(token) for token in tokens]
 
-    for position, token in enumerate(tokens):
-        state = next_state
-        next_state += 1
-        transitions[state] = {}
-        longest[state] = longest[current] + 1
-        node = current
+
+class ROSAState:
+    """在线后缀自动机的增量状态，每步接收一个 token 并给出该位置的 ROSA 输出。
+
+    生成时逐 token 调用即可，代价与训练时整段计算一致，不需要重扫历史。
+    """
+
+    def __init__(self) -> None:
+        self.transitions: list[dict[int, int]] = [{}]
+        self.suffix_link: list[int] = [-1]
+        self.longest: list[int] = [0]
+        self.last_seen: list[int] = [-1]
+        self.history: list[int] = []
+        self.current = 0
+        self.position = -1
+
+    def push(self, token: int) -> int:
+        """推入一个 token，返回该位置在已出现过的后缀之后紧跟的 token，找不到为 -1。"""
+        self.position += 1
+        position = self.position
+        self.history.append(token)
+        transitions = self.transitions
+        suffix_link = self.suffix_link
+        longest = self.longest
+        last_seen = self.last_seen
+
+        state = len(transitions)
+        transitions.append({})
+        longest.append(longest[self.current] + 1)
+        suffix_link.append(-1)
+        last_seen.append(-1)
+        node = self.current
         while node != -1 and token not in transitions[node]:
             transitions[node][token] = state
             node = suffix_link[node]
@@ -46,33 +64,33 @@ def rosa_sequence(tokens: Sequence[int]) -> list[int]:
             if longest[node] + 1 == longest[target]:
                 suffix_link[state] = target
             else:
-                clone = next_state
-                next_state += 1
-                transitions[clone] = dict(transitions[target])
-                longest[clone] = longest[node] + 1
-                suffix_link[clone] = suffix_link[target]
-                last_seen[clone] = last_seen[target]
+                clone = len(transitions)
+                transitions.append(dict(transitions[target]))
+                longest.append(longest[node] + 1)
+                suffix_link.append(suffix_link[target])
+                last_seen.append(last_seen[target])
                 while node != -1 and transitions[node].get(token) == target:
                     transitions[node][token] = clone
                     node = suffix_link[node]
                 suffix_link[target] = clone
                 suffix_link[state] = clone
 
-        node = current = state
+        node = self.current = state
         matched = -1
         while node != -1:
             if longest[node] > 0 and last_seen[node] >= 0:
-                matched = tokens[last_seen[node] + 1]
+                matched = self._token_after(last_seen[node])
                 break
             node = suffix_link[node]
-        outputs[position] = matched
 
-        node = current
+        node = self.current
         while node != -1 and last_seen[node] < position:
             last_seen[node] = position
             node = suffix_link[node]
+        return matched
 
-    return outputs
+    def _token_after(self, position: int) -> int:
+        return self.history[position + 1]
 
 
 def rosa_batch(tokens: torch.Tensor) -> torch.Tensor:

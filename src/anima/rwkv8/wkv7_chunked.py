@@ -102,3 +102,32 @@ def chunked_wkv(
 
     out = torch.cat(outputs, dim=2)[:, :, :steps]
     return out.to(out_dtype), state
+
+
+def wkv_step(
+    r: torch.Tensor,
+    k: torch.Tensor,
+    c: torch.Tensor,
+    v: torch.Tensor,
+    w: torch.Tensor,
+    k_write: torch.Tensor | None = None,
+    state: torch.Tensor | None = None,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """单步递推，形状均为 (B, H, C)，state 为 (B, H, C, C)。
+
+    推理时逐 token 调用，状态只按值维度缩放一次，代价与序列长度无关；数值上与
+    chunked_wkv 的块内递推等价，测试见 tests/test_wkv7_chunked.py。
+    """
+    if k_write is None:
+        k_write = k
+    out_dtype = r.dtype
+    if state is None:
+        state = r.new_zeros(*r.shape[:-1], r.shape[-1], r.shape[-1])
+    state = state.float()
+    r, k, c, v, w, k_write = (t.float() for t in (r, k, c, v, w, k_write))
+
+    state = state * w.unsqueeze(-1)
+    read = (state @ k.unsqueeze(-1)).squeeze(-1)
+    state = state - read.unsqueeze(-1) * c.unsqueeze(-2) + v.unsqueeze(-1) * k_write.unsqueeze(-2)
+    y = (state @ r.unsqueeze(-1)).squeeze(-1)
+    return y.to(out_dtype), state

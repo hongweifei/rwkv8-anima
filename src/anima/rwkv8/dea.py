@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 
 import torch
 import torch.nn.functional as F
@@ -26,11 +27,21 @@ from torch import nn
 LN_EPS = 1e-5
 
 
+@dataclass
+class DEACache:
+    """逐层注意力缓存的定长缓冲，长度由生成时的序列上界决定。"""
+
+    k: torch.Tensor
+    v: torch.Tensor
+    length: int = 0
+
+
 class DeepEmbedAttention(nn.Module):
     """单头 DEA，键值经 32 维低秩投影与 token 嵌入重建。"""
 
     def __init__(self, d_model: int, vocab_size: int, head_dim: int = 256, kv_dim: int = 32) -> None:
         super().__init__()
+        self.d_model = d_model
         self.head_dim = head_dim
         self.kv_dim = kv_dim
 
@@ -71,3 +82,25 @@ class DeepEmbedAttention(nn.Module):
             scale=1.0 / math.sqrt(self.head_dim),
         )
         return self.out(attended.squeeze(1))
+
+    def init_cache(self, batch: int, length: int, device, dtype) -> DEACache:
+        return DEACache(
+            k=torch.zeros(batch, length, self.head_dim, device=device, dtype=dtype),
+            v=torch.zeros(batch, length, self.d_model, device=device, dtype=dtype),
+        )
+
+    def step(self, x: torch.Tensor, tokens: torch.Tensor, cache: DEACache) -> torch.Tensor:
+        """单 token 前向，查询当前步并追加到缓存。
+
+        x 形状 (B, 1, D)，tokens 形状 (B, 1)，返回 (B, 1, D)。
+        """
+        q, k, v, _ = self.project(x, tokens)
+        cache.k[:, cache.length] = k[:, 0].to(cache.k.dtype)
+        cache.v[:, cache.length] = v[:, 0].to(cache.v.dtype)
+        cache.length += 1
+
+        keys = cache.k[:, : cache.length]
+        values = cache.v[:, : cache.length]
+        scores = (q[:, 0:1] @ keys.transpose(-1, -2)) * (1.0 / math.sqrt(self.head_dim))
+        attended = torch.softmax(scores, dim=-1) @ values
+        return self.out(attended)

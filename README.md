@@ -50,6 +50,17 @@ tests/                   形状、因果性、分桶与分块—串行数值一�
 
 量化器因此按余弦相似度实现：编码器输出与码本向量都归一到单位球面后取最近邻，码本向量本身保持未归一化，梯度可以透传。码本按正态分布初始化。单位球面把两者的幅值固定，码本损失稳定在 1e-2 量级。
 
+## 增量推理
+
+训练时整段序列一次前向，生成时逐 token 前向。后者需要把三处状态沿时间推进：
+
+- 时间混合：WKV 的递归状态 `(B, H, C, C)`，每步只按值通道缩放一次，代价与序列长度无关，见 `wkv_step`。
+- token shift：时间混合与通道混合各有一处取上一位置输入的插值，缓存 `ln1(x)` 与 `ln2(x)` 即可。
+- DEA：每层缓存已生成位置的键与值；`(B, 4096, 256)` 与 `(B, 4096, 768)` 在 12 层、fp32 下约 200 MB。
+- ROSA：`ROSAState.push` 逐步推进在线后缀自动机，每 token 常数均摊代价，不必重扫历史。
+
+`tests/test_incremental.py` 固定了增量路径与整段前向的 logits 一致（误差小于 1e-4）。同批样本共享前缀长度，`generate_batch` 一次推进整批状态。
+
 ## 环境
 
 项目由 uv 管理，torch 按硬件后端装成互斥的可选组：
@@ -103,7 +114,7 @@ uv run --no-sync anima train-ar --config configs/ar.yaml
 uv run --no-sync anima sample --checkpoint out/ar/last.pt --vq-checkpoint out/vq/best.pt --prompt "1girl, solo, smile" --grid 64x64 --num 8
 ```
 
-`scripts/pipeline.py` 串起后四步，`scripts/run_remote.sh` 在训练机上一次性完成补分片、整理与训练，`scripts/bench_gpu.py` 按比例桶测步时，`scripts/vq_smoke.py` 用 128px 数据做量化器收敛冒烟。
+`scripts/pipeline.py` 串起后四步，`scripts/run_remote.sh` 在训练机上一次性完成补分片、整理与训练，`scripts/bench_gpu.py` 按比例桶测步时，`scripts/bench_generate.py` 测逐张生成耗时，`scripts/vq_smoke.py` 用 128px 数据做量化器收敛冒烟。
 
 ## 数据
 

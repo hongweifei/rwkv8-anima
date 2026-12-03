@@ -10,7 +10,7 @@ from torch import nn
 
 from ..tokens import TokenLayout
 from .block import RWKV8Block
-from .rosa import EmbedROSA, rosa_batch
+from .rosa import EmbedROSA, ROSAState, rosa_batch
 
 
 @dataclass(frozen=True)
@@ -94,6 +94,77 @@ class AnimaLM(nn.Module):
             loss = loss.sum() / (targets != -100).sum().clamp(min=1)
         return logits, loss
 
+    def _embed(self, tokens: torch.Tensor, rosa_out: torch.Tensor | None = None) -> torch.Tensor:
+        x = self.emb(tokens)
+        if self.rosa_emb is not None:
+            if rosa_out is None:
+                rosa_out = rosa_batch(tokens)
+            x = x + self.rosa_emb(rosa_out)
+        return x
+
+    def init_state(self, batch: int, length: int, device, dtype) -> list[dict]:
+        return [block.init_state(batch, length, device, dtype) for block in self.blocks]
+
+    def step(self, tokens: torch.Tensor, states: list[dict], rosa_out: torch.Tensor | None = None) -> torch.Tensor:
+        """单 token 前向。tokens 形状 (B, 1)，返回 (B, 1, n_image+1) 的 logits。"""
+        x = self._embed(tokens, rosa_out)
+        for block, state in zip(self.blocks, states):
+            x = block.step(x, tokens, state)
+        return self.head(self.ln_out(x))
+
+    @torch.no_grad()
+    def generate_batch(
+        self,
+        prefix: torch.Tensor,
+        n_tokens: int,
+        temperature: float = 1.0,
+        top_k: int = 0,
+        generator: torch.Generator | None = None,
+    ) -> list[list[int]]:
+        """按批做增量采样，每个样本在遇到结束符后停止记录，返回各自的码序列。
+
+        状态只前进一次，逐 token 的代价与已有长度无关；同批样本共享前缀长度。
+        """
+        self.eval()
+        device = prefix.device
+        batch, prefix_len = prefix.shape
+        states = self.init_state(batch, prefix_len + n_tokens, device, self.head.weight.dtype)
+
+        rosa = ROSAState() if self.rosa_emb is not None else None
+        codes: list[list[int]] = [[] for _ in range(batch)]
+        finished = [False] * batch
+        for position in range(prefix_len):
+            column = prefix[:, position : position + 1]
+            hint = None
+            if rosa is not None:
+                values = [rosa.push(int(token)) for token in column[:, 0].tolist()]
+                hint = torch.tensor(values, dtype=torch.long, device=device).unsqueeze(1)
+            logits = self.step(column, states, hint)
+
+        for _ in range(n_tokens):
+            scores = logits[:, -1] / max(temperature, 1e-5)
+            if top_k > 0:
+                kth = torch.topk(scores, min(top_k, scores.shape[-1]), dim=-1).values[:, -1:]
+                scores = scores.masked_fill(scores < kth, float("-inf"))
+            probs = F.softmax(scores, dim=-1)
+            # 抽样固定在 CPU 上执行，避免与设备端随机数发生器耦合
+            nxt = torch.multinomial(probs.cpu(), num_samples=1, generator=generator).to(device)
+            for row, token in enumerate(nxt[:, 0].tolist()):
+                if finished[row]:
+                    continue
+                if token == self.eos_target:
+                    finished[row] = True
+                else:
+                    codes[row].append(token)
+            if all(finished):
+                break
+            hint = None
+            if rosa is not None:
+                values = [rosa.push(int(token)) for token in nxt[:, 0].tolist()]
+                hint = torch.tensor(values, dtype=torch.long, device=device).unsqueeze(1)
+            logits = self.step(nxt, states, hint)
+        return codes
+
     @torch.no_grad()
     def generate(
         self,
@@ -104,23 +175,7 @@ class AnimaLM(nn.Module):
         generator: torch.Generator | None = None,
     ) -> list[int]:
         """按前缀逐 token 采样，遇到结束符即停止。"""
-        self.eval()
-        idx = prefix
-        codes: list[int] = []
-        for _ in range(n_tokens):
-            logits = self.forward(idx)[:, -1] / max(temperature, 1e-5)
-            if top_k > 0:
-                kth = torch.topk(logits, min(top_k, logits.shape[-1]), dim=-1).values[:, -1:]
-                logits = logits.masked_fill(logits < kth, float("-inf"))
-            probs = F.softmax(logits, dim=-1)
-            # 抽样固定在 CPU 上执行，避免与设备端随机数发生器耦合
-            nxt = torch.multinomial(probs.cpu(), num_samples=1, generator=generator).to(idx.device)
-            token = int(nxt.item())
-            if token == self.eos_target:
-                break
-            codes.append(token)
-            idx = torch.cat([idx, nxt], dim=1)
-        return codes
+        return self.generate_batch(prefix, n_tokens, temperature, top_k, generator)[0]
 
     def parameter_count(self) -> int:
         return sum(p.numel() for p in self.parameters())

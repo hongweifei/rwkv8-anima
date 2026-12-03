@@ -71,12 +71,13 @@ def sample_images(
 
     prefix = build_prefix(model, state, prompt).to(device)
     code_length = grid[0] * grid[1]
+    prefixes = prefix.expand(num_images, -1).contiguous()
+    codes = model.generate_batch(prefixes, code_length, temperature, top_k, generator)
     batch = []
-    for _ in range(num_images):
-        codes = model.generate(prefix, code_length, temperature, top_k, generator)
-        if len(codes) < code_length:
-            codes = codes + [codes[-1] if codes else 0] * (code_length - len(codes))
-        batch.append(torch.tensor(codes[:code_length], dtype=torch.long))
+    for row in codes:
+        if len(row) < code_length:
+            row = row + [row[-1] if row else 0] * (code_length - len(row))
+        batch.append(torch.tensor(row[:code_length], dtype=torch.long))
 
     with torch.no_grad():
         images = vq.decode_from_codes(torch.stack(batch).to(device), grid)

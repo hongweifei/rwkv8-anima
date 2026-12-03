@@ -17,7 +17,7 @@ import torch
 from torch import nn
 
 from .dea import DeepEmbedAttention
-from .wkv7_chunked import chunked_wkv
+from .wkv7_chunked import chunked_wkv, wkv_step
 
 LN_EPS = 1e-5
 # 官方 group_norm 使用 64e-5，此处保持一致
@@ -176,3 +176,82 @@ class RWKV8Block(nn.Module):
             x = x + self.dea(hidden, tokens)
         x = x + self.channel_mixing(x, tokens)
         return x
+
+    def init_state(self, batch: int, length: int, device, dtype) -> dict:
+        """生成用的逐块状态：WKV 递归状态、两处 token shift 的历史、DEA 缓存。"""
+        return {
+            "wkv": torch.zeros(batch, self.n_head, self.head_size, self.head_size, device=device, dtype=dtype),
+            "shift_mix": None,
+            "shift_ffn": None,
+            "dea": self.dea.init_cache(batch, length, device, dtype) if self.dea is not None else None,
+        }
+
+    def step(self, x: torch.Tensor, tokens: torch.Tensor, state: dict) -> torch.Tensor:
+        """单 token 前向，返回 (B, 1, D)，并把状态推进到该位置。
+
+        与 forward 的差别只在时间维度上取一步，其余算式逐项对应。
+        """
+        hidden = self.ln1(x)
+        prev = state["shift_mix"]
+        if prev is None:
+            prev = hidden
+
+        heads, head_size = self.n_head, self.head_size
+        mr, mw, mk, mv, ma, mg = self.mix.unbind()
+        r = self.Wr(_lerp(hidden, prev, mr))
+        k = self.Wk(_lerp(hidden, prev, mk))
+        v = self.Wv(_lerp(hidden, prev, mv))
+        xw = _lerp(hidden, prev, mw)
+        xa = _lerp(hidden, prev, ma)
+        xg = _lerp(hidden, prev, mg)
+
+        w = torch.exp(-torch.sigmoid(self.Ww2(torch.tanh(self.Ww1(xw))) + self.w_bias) / math.sqrt(math.e))
+        a = torch.sigmoid(self.Wa2(self.Wa1(xa)) + self.a_bias)
+        g = self.Wg2(torch.sigmoid(self.Wg1(xg)))
+
+        kk = k * self.k_k
+        k = k + k * (a - 1.0) * self.k_a
+
+        batch = x.shape[0]
+        r = r.view(batch, 1, heads, head_size)
+        k = k.view(batch, 1, heads, head_size)
+        kk = kk.view(batch, 1, heads, head_size)
+        v = v.view(batch, 1, heads, head_size)
+        w = w.view(batch, 1, heads, head_size)
+        a = a.view(batch, 1, heads, head_size)
+
+        kk = kk / torch.clamp(kk.norm(dim=-1, keepdim=True), min=1e-12)
+        write_dir = kk * a
+
+        y, wkv_state = wkv_step(
+            r.transpose(1, 2).squeeze(2),
+            kk.transpose(1, 2).squeeze(2),
+            write_dir.transpose(1, 2).squeeze(2),
+            v.transpose(1, 2).squeeze(2),
+            w.transpose(1, 2).squeeze(2),
+            k_write=k.transpose(1, 2).squeeze(2),
+            state=state["wkv"],
+        )
+        state["wkv"] = wkv_state
+        y = y.unsqueeze(2).transpose(1, 2)
+
+        y = (y - y.mean(dim=-1, keepdim=True)) / torch.sqrt(y.var(dim=-1, keepdim=True, unbiased=False) + GN_EPS)
+        y = y.reshape(batch, 1, self.d_model) * self.ln_w + self.ln_b
+        bonus = (r * k * self.r_k).sum(dim=-1, keepdim=True) * v
+        x = x + self.Wo((y + bonus.reshape(batch, 1, self.d_model)) * g)
+
+        if self.dea is not None and state["dea"] is not None:
+            x = x + self.dea.step(hidden, tokens, state["dea"])
+
+        h = self.ln2(x)
+        prev_ffn = state["shift_ffn"]
+        if prev_ffn is None:
+            prev_ffn = h
+        mixed = _lerp(h, prev_ffn, self.mix_ffn)
+        out = self.Wv_f(torch.relu(self.Wk_f(mixed)) ** 2)
+        if self.deepembed is not None:
+            out = out * self.deepembed(tokens)
+
+        state["shift_mix"] = hidden
+        state["shift_ffn"] = h
+        return x + out
