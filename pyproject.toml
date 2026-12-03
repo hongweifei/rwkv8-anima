@@ -17,8 +17,11 @@ dependencies = [
 # 加速后端由硬件决定，与操作系统无关，因此按后端拆成互斥的可选组：
 #   uv sync --extra cuda   NVIDIA 机器
 #   uv sync --extra rocm   AMD 机器
+#   uv sync --extra cpu    仅 CPU 的机器
+# Apple MPS 与 Intel XPU 使用各自官方发布的 torch 轮子，装好后代码按设备自动选择。
 [project.optional-dependencies]
 cuda = ["torch>=2.8"]
+cpu = ["torch>=2.8"]
 rocm = [
     "torch==2.14.0+rocm10.1.0",
     "rocm-sdk-core==10.1.0",
@@ -38,19 +41,28 @@ name = "pytorch-cu128"
 url = "https://download.pytorch.org/whl/cu128"
 
 [[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+
+[[tool.uv.index]]
 url = "https://mirrors.aliyun.com/pypi/simple/"
 default = true
 
 [tool.uv.sources]
 torch = [
     { index = "pytorch-cu128", extra = "cuda" },
+    { index = "pytorch-cpu", extra = "cpu" },
     { index = "rocm", extra = "rocm" },
 ]
 
 [tool.uv]
 package = true
-# 两个后端互斥，声明冲突后各自独立解析，torch 才不会同时命中两条索引
-conflicts = [[{ extra = "cuda" }, { extra = "rocm" }]]
+# 三个后端互斥，声明冲突后各自独立解析，torch 才不会同时命中多条索引
+conflicts = [
+    [{ extra = "cuda" }, { extra = "rocm" }],
+    [{ extra = "cuda" }, { extra = "cpu" }],
+    [{ extra = "rocm" }, { extra = "cpu" }],
+]
 # 三个索引均为可信源（官方 PyTorch、AMD 官方、阿里云镜像）。torch 的运行时依赖
 # 分散在不同索引上（triton 在镜像、设备算子在 AMD），需要跨索引取最优版本。
 index-strategy = "unsafe-best-match"

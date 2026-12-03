@@ -28,6 +28,14 @@ from __future__ import annotations
 import torch
 
 
+def _solve_unit_lower(system: torch.Tensor, rhs: torch.Tensor) -> torch.Tensor:
+    """求解单位下三角方程组，后端缺少三角求解算子时退回通用求解。"""
+    try:
+        return torch.linalg.solve_triangular(system, rhs, upper=False, unitriangular=True)
+    except (RuntimeError, NotImplementedError):
+        return torch.linalg.solve(system, rhs)
+
+
 def chunked_wkv(
     r: torch.Tensor,
     k: torch.Tensor,
@@ -85,7 +93,7 @@ def chunked_wkv(
 
         system = eye + torch.tril(p_mat, -1)
         rhs = q + torch.tril(g_mat, -1) @ v_norm
-        u_norm = torch.linalg.solve_triangular(system, rhs, upper=False, unitriangular=True)
+        u_norm = _solve_unit_lower(system, rhs)
 
         beta = torch.tril(wr @ wc.transpose(-1, -2))
         gamma = torch.tril(wr @ wk_w.transpose(-1, -2))

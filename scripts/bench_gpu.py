@@ -13,21 +13,21 @@ import torch
 
 from anima.config import load_config
 from anima.data.buckets import DEFAULT_BUCKETS, make_buckets
-from anima.device import describe_device, resolve_device
+from anima.device import describe_device, maybe_autocast, resolve_device, synchronize
 from anima.rwkv8 import AnimaConfig, AnimaLM
 from anima.rwkv8.rosa import rosa_batch
 from anima.tokens import TokenLayout
 from anima.vq import VQVAE
 
 
-def time_step(action, warmup: int = 1, iters: int = 3) -> float:
+def time_step(action, device: torch.device, warmup: int = 1, iters: int = 3) -> float:
     for _ in range(warmup):
         action()
-    torch.cuda.synchronize()
+    synchronize(device)
     started = time.time()
     for _ in range(iters):
         action()
-    torch.cuda.synchronize()
+    synchronize(device)
     return (time.time() - started) / iters * 1000
 
 
@@ -61,7 +61,7 @@ def bench_vq(path: Path, data_root: Path, device: torch.device) -> None:
             optimizer.step()
             optimizer.zero_grad(set_to_none=True)
 
-        step_ms = time_step(action)
+        step_ms = time_step(action, device)
         per_epoch = step_ms / 1000 * (total // batch) if total else 0.0
         print(
             f"分词器 {bucket.width}×{bucket.height} 每步 {step_ms:.0f} ms，"
@@ -96,13 +96,13 @@ def bench_ar(path: Path, data_root: Path, device: torch.device) -> None:
         predicted = rosa_batch(inputs) if arch.rosa else None
 
         def action() -> None:
-            with torch.autocast(device_type=device.type, dtype=torch.bfloat16):
+            with maybe_autocast(device, True):
                 _, loss = model(inputs, targets, predicted=predicted)
             loss.backward()
             optimizer.step()
             optimizer.zero_grad(set_to_none=True)
 
-        step_ms = time_step(action)
+        step_ms = time_step(action, device)
         per_epoch = step_ms / 1000 * (total // batch) if total else 0.0
         print(
             f"主干 {height}×{width} 码 每步 {step_ms:.0f} ms，"

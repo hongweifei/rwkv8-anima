@@ -12,7 +12,7 @@ from tqdm import tqdm
 from .config import load_config
 from .data import AnimeImageDataset, BucketBatchSampler, make_buckets
 from .data.buckets import DEFAULT_BUCKETS
-from .device import describe_device, resolve_device
+from .device import autocast_dtype, describe_device, maybe_autocast, resolve_device
 from .visual import save_image_grid
 from .vq import VQVAE
 
@@ -67,6 +67,10 @@ def train_vq(config_path: Path, resume: Path | None = None) -> None:
 
     print(f"设备: {describe_device(device)}，样本 {len(dataset)}，每轮 {len(loader)} 步")
 
+    # fp16 下梯度可能下溢，需要缩放；bf16 与关闭混合精度时退化为透传
+    scaler = torch.amp.GradScaler(device.type, enabled=autocast_dtype(device) == torch.float16)
+    use_amp = bool(config.get("bf16", False))
+
     for epoch in range(start_epoch, config["epochs"]):
         model.train()
         started = time.time()
@@ -75,13 +79,15 @@ def train_vq(config_path: Path, resume: Path | None = None) -> None:
         window_loss = 0.0
         for step, images in enumerate(progress, start=1):
             images = images.to(device, non_blocking=True)
-            with torch.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=config.get("bf16", False)):
+            with maybe_autocast(device, use_amp):
                 output = model(images)
                 loss = output["loss"]
             optimizer.zero_grad(set_to_none=True)
-            loss.backward()
+            scaler.scale(loss).backward()
+            scaler.unscale_(optimizer)
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-            optimizer.step()
+            scaler.step(optimizer)
+            scaler.update()
             scheduler.step()
 
             loss_value = loss.item()

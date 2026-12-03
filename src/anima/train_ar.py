@@ -13,7 +13,7 @@ from tqdm import tqdm
 from .config import load_config
 from .data import BucketBatchSampler, CodeDataset, load_tag_vocab
 from .data.dataset import collate
-from .device import describe_device, resolve_device
+from .device import autocast_dtype, describe_device, maybe_autocast, resolve_device
 from .rwkv8 import AnimaConfig, AnimaLM
 from .tokens import TokenLayout
 
@@ -36,6 +36,7 @@ def build_arch(config: dict, layout: TokenLayout) -> AnimaConfig:
 def train_ar(config_path: Path, resume: Path | None = None) -> None:
     config = load_config(config_path)
     device = resolve_device(config.get("device", "auto"))
+    use_amp = bool(config.get("bf16", False))
     data_root = Path(config["data"])
     out_dir = Path(config["output"])
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -120,11 +121,14 @@ def train_ar(config_path: Path, resume: Path | None = None) -> None:
                 targets = batch["targets"].to(device, non_blocking=True)
                 loss_mask = batch["loss_mask"].to(device, non_blocking=True)
                 predicted = batch["rosa"].to(device, non_blocking=True) if "rosa" in batch else None
-                with torch.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=config["bf16"]):
+                with maybe_autocast(device, use_amp):
                     _, loss = model(input_ids, targets, loss_mask, predicted)
                 total_loss += loss.item()
                 batches += 1
         return total_loss / max(batches, 1)
+
+    # fp16 下梯度可能下溢，需要缩放；bf16 与关闭混合精度时退化为透传
+    scaler = torch.amp.GradScaler(device.type, enabled=autocast_dtype(device) == torch.float16)
 
     for epoch in range(start_epoch, config["epochs"]):
         model.train()
@@ -139,13 +143,15 @@ def train_ar(config_path: Path, resume: Path | None = None) -> None:
             loss_mask = batch["loss_mask"].to(device, non_blocking=True)
             predicted = batch["rosa"].to(device, non_blocking=True) if "rosa" in batch else None
 
-            with torch.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=config["bf16"]):
+            with maybe_autocast(device, use_amp):
                 _, loss = model(input_ids, targets, loss_mask, predicted)
 
             optimizer.zero_grad(set_to_none=True)
-            loss.backward()
+            scaler.scale(loss).backward()
+            scaler.unscale_(optimizer)
             torch.nn.utils.clip_grad_norm_(model.parameters(), config["grad_clip"])
-            optimizer.step()
+            scaler.step(optimizer)
+            scaler.update()
             scheduler.step()
 
             total_loss += loss.item()

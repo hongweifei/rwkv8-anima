@@ -61,16 +61,21 @@ tests/                   形状、因果性、分桶与分块—串行数值一�
 
 `tests/test_incremental.py` 固定了增量路径与整段前向的 logits 一致（误差小于 1e-4）。同批样本共享前缀长度，`generate_batch` 一次推进整批状态。
 
-## 环境
+## 环境与设备
 
 项目由 uv 管理，torch 按硬件后端装成互斥的可选组：
 
 ```powershell
 uv sync --extra cuda   # NVIDIA
 uv sync --extra rocm   # AMD
+uv sync --extra cpu    # 仅 CPU
 ```
 
-两个可选组在 `pyproject.toml` 中声明为互斥，索引策略取 `unsafe-best-match`。ROCm 轮子的元数据声明了仅 Linux 发布的 triton 依赖，已用 `tool.uv.dependency-metadata` 按实际依赖集重新声明。
+可选组在 `pyproject.toml` 中声明为两两互斥，索引策略取 `unsafe-best-match`。ROCm 轮子的元数据声明了仅 Linux 发布的 triton 依赖，已用 `tool.uv.dependency-metadata` 按实际依赖集重新声明。Apple MPS 与 Intel XPU 使用各自官方发布的 torch 轮子，装好后无需改配置。
+
+设备按 CUDA、XPU、MPS、CPU 的顺序自动选择，也可在配置里用 `device` 显式指定。混合精度由设备能力决定：CUDA 与 XPU 用 bf16（不支持时退到 fp16），MPS 用 fp16，CPU 保持 fp32；fp16 分支自动挂梯度缩放，bf16 与 fp32 走透传。WKV 分块求解在缺少三角求解算子的后端上退回通用线性求解。
+
+`tests/test_device.py` 在 CPU 上覆盖分词器训练、主干前向反向与批量生成，`tests/test_incremental.py` 覆盖增量推理与整段前向的一致性。
 
 ## 时间混合的实现
 
