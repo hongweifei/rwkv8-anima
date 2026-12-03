@@ -1,0 +1,73 @@
+"""DeepEmbedAttention（DEA）：带极小 KV 缓存的单头注意力。
+
+结构按 RWKV-8 系列公开定义实现：
+
+    q     = ln_q(W_q x)                              D → 256
+    k_low = W_k x                                    D → 32
+    k     = ln_k(k_up(k_low) * k_emb(idx))           32 → 256，再乘按 token 索引的嵌入
+    v_low = W_v x                                    D → 32
+    v     = ln_v(tanh(v_up(v_low)) * v_emb(idx))     32 → D，再乘按 token 索引的嵌入
+
+缓存只需 k_low 与 v_low 各 32 维。按 token 索引的嵌入不进入缓存，推理时按当前 token
+现场查表，因此整段上下文的 KV 缓存为每 token 64 个值。
+
+注意力为标准因果缩放点积，输出的线性投影加回主干的残差流。计算量与序列长度平方
+成正比，因此按层选择性启用。
+"""
+
+from __future__ import annotations
+
+import math
+
+import torch
+import torch.nn.functional as F
+from torch import nn
+
+LN_EPS = 1e-5
+
+
+class DeepEmbedAttention(nn.Module):
+    """单头 DEA，键值经 32 维低秩投影与 token 嵌入重建。"""
+
+    def __init__(self, d_model: int, vocab_size: int, head_dim: int = 256, kv_dim: int = 32) -> None:
+        super().__init__()
+        self.head_dim = head_dim
+        self.kv_dim = kv_dim
+
+        self.q = nn.Linear(d_model, head_dim, bias=False)
+        self.k = nn.Linear(d_model, kv_dim, bias=False)
+        self.k_up = nn.Linear(kv_dim, head_dim, bias=False)
+        self.v = nn.Linear(d_model, kv_dim, bias=False)
+        self.v_up = nn.Linear(kv_dim, d_model, bias=False)
+        self.out = nn.Linear(d_model, d_model, bias=False)
+
+        self.ln_q = nn.LayerNorm(head_dim, eps=LN_EPS)
+        self.ln_k = nn.LayerNorm(head_dim, eps=LN_EPS)
+        self.ln_v = nn.LayerNorm(d_model, eps=LN_EPS)
+
+        # 按 token 索引的调制向量，按 1 初始化，使接入时等价于低秩注意力的起点
+        self.k_emb = nn.Embedding(vocab_size, head_dim)
+        self.v_emb = nn.Embedding(vocab_size, d_model)
+        nn.init.ones_(self.k_emb.weight)
+        nn.init.ones_(self.v_emb.weight)
+
+    def project(self, x: torch.Tensor, tokens: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        """返回 (q, k, v, (k_low, v_low))，后两项即需要缓存的部分。"""
+        q = self.ln_q(self.q(x))
+        k_low = self.k(x)
+        v_low = self.v(x)
+        k = self.ln_k(self.k_up(k_low) * self.k_emb(tokens))
+        v = self.ln_v(torch.tanh(self.v_up(v_low)) * self.v_emb(tokens))
+        return q, k, v, (k_low, v_low)
+
+    def forward(self, x: torch.Tensor, tokens: torch.Tensor) -> torch.Tensor:
+        batch, steps, _ = x.shape
+        q, k, v, _ = self.project(x, tokens)
+        attended = F.scaled_dot_product_attention(
+            q.unsqueeze(1),
+            k.unsqueeze(1),
+            v.unsqueeze(1),
+            is_causal=True,
+            scale=1.0 / math.sqrt(self.head_dim),
+        )
+        return self.out(attended.squeeze(1))

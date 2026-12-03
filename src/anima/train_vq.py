@@ -1,0 +1,119 @@
+"""第一阶段：训练矢量量化分词器。"""
+
+from __future__ import annotations
+
+import time
+from pathlib import Path
+
+import torch
+from torch.utils.data import DataLoader
+from tqdm import tqdm
+
+from .config import load_config
+from .data import AnimeImageDataset, BucketBatchSampler, make_buckets
+from .data.buckets import DEFAULT_BUCKETS
+from .device import describe_device, resolve_device
+from .visual import save_image_grid
+from .vq import VQVAE
+
+
+def train_vq(config_path: Path, resume: Path | None = None) -> None:
+    config = load_config(config_path)
+    device = resolve_device(config.get("device", "auto"))
+    data_root = Path(config["data"])
+    out_dir = Path(config["output"])
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    buckets = make_buckets(config.get("buckets", DEFAULT_BUCKETS), config["downsample"])
+    dataset = AnimeImageDataset(data_root, buckets)
+    sampler = BucketBatchSampler(dataset.assignments, config["batch_size"], shuffle=True, drop_last=True)
+    loader = DataLoader(
+        dataset,
+        batch_sampler=sampler,
+        num_workers=config["num_workers"],
+        pin_memory=device.type == "cuda",
+    )
+    model = VQVAE(
+        downsample=config["downsample"],
+        base_channels=config["base_channels"],
+        latent_dim=config["latent_dim"],
+        codebook_size=config["codebook_size"],
+    ).to(device)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=config["lr"], betas=(0.5, 0.9), weight_decay=0.0)
+    total_steps = config["epochs"] * len(loader)
+    scheduler = torch.optim.lr_scheduler.OneCycleLR(
+        optimizer, max_lr=config["lr"], total_steps=total_steps, pct_start=0.05
+    )
+
+    start_epoch = 0
+    best_loss = float("inf")
+    if resume is not None:
+        state = torch.load(resume, map_location=device, weights_only=False)
+        model.load_state_dict(state["model"])
+        optimizer.load_state_dict(state["optimizer"])
+        scheduler.load_state_dict(state["scheduler"])
+        start_epoch = state["epoch"] + 1
+        best_loss = state["best_loss"]
+
+    # 每个比例桶各取一小批做重建观察，避免只看单一方图
+    probe: dict[tuple[int, int], torch.Tensor] = {}
+    for images in loader:
+        height, width = images.shape[-2:]
+        key = (height // config["downsample"], width // config["downsample"])
+        if key not in probe:
+            probe[key] = images[:4].clone()
+        if len(probe) == len(buckets):
+            break
+
+    print(f"设备: {describe_device(device)}，样本 {len(dataset)}，每轮 {len(loader)} 步")
+
+    for epoch in range(start_epoch, config["epochs"]):
+        model.train()
+        started = time.time()
+        progress = tqdm(loader, desc=f"第 {epoch + 1}/{config['epochs']} 轮", unit="步")
+        total_loss = 0.0
+        window_loss = 0.0
+        for step, images in enumerate(progress, start=1):
+            images = images.to(device, non_blocking=True)
+            with torch.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=config.get("bf16", False)):
+                output = model(images)
+                loss = output["loss"]
+            optimizer.zero_grad(set_to_none=True)
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            optimizer.step()
+            scheduler.step()
+
+            loss_value = loss.item()
+            total_loss += loss_value
+            window_loss += loss_value
+            if step % config["log_interval"] == 0:
+                progress.set_postfix(
+                    loss=f"{window_loss / config['log_interval']:.4f}",
+                    ppl=f"{output['perplexity'].item():.0f}",
+                    lr=f"{scheduler.get_last_lr()[0]:.2e}",
+                )
+                window_loss = 0.0
+
+        model.eval()
+        with torch.no_grad():
+            for (grid_h, grid_w), batch in probe.items():
+                reconstruction = model(batch.to(device))["reconstruction"]
+                save_image_grid(
+                    reconstruction, out_dir / f"samples-epoch{epoch + 1:03d}-{grid_h}x{grid_w}.png"
+                )
+
+        epoch_loss = total_loss / step
+        state = {
+            "model": model.state_dict(),
+            "optimizer": optimizer.state_dict(),
+            "scheduler": scheduler.state_dict(),
+            "epoch": epoch,
+            "best_loss": min(best_loss, epoch_loss),
+            "config": config,
+        }
+        torch.save(state, out_dir / "last.pt")
+        if epoch_loss < best_loss:
+            best_loss = epoch_loss
+            torch.save(state, out_dir / "best.pt")
+        print(f"第 {epoch + 1} 轮耗时 {time.time() - started:.0f}s，重建损失 {epoch_loss:.4f}")

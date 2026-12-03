@@ -1,0 +1,98 @@
+[project]
+name = "rwkv8-anima"
+version = "0.1.0"
+description = "基于 RWKV-8 离散图像自回归的动漫图像生成模型"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "numpy>=1.26",
+    "pillow>=10.0",
+    "pyarrow>=16.0",
+    "pyyaml>=6.0",
+    "tqdm>=4.66",
+    "typer>=0.12",
+    "rich>=13.7",
+]
+
+# 加速后端由硬件决定，与操作系统无关，因此按后端拆成互斥的可选组：
+#   uv sync --extra cuda   NVIDIA 机器
+#   uv sync --extra rocm   AMD 机器
+[project.optional-dependencies]
+cuda = ["torch>=2.8"]
+rocm = [
+    "torch==2.14.0+rocm10.1.0",
+    "rocm-sdk-core==10.1.0",
+    "rocm-sdk-libraries==10.1.0",
+    "rocm-sdk-device-gfx1152==10.1.0",
+]
+
+[project.scripts]
+anima = "anima.cli:app"
+
+[[tool.uv.index]]
+name = "rocm"
+url = "https://stable.repo.amd.com/rocm/whl-next/"
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+
+[[tool.uv.index]]
+url = "https://mirrors.aliyun.com/pypi/simple/"
+default = true
+
+[tool.uv.sources]
+torch = [
+    { index = "pytorch-cu128", extra = "cuda" },
+    { index = "rocm", extra = "rocm" },
+]
+
+[tool.uv]
+package = true
+# 两个后端互斥，声明冲突后各自独立解析，torch 才不会同时命中两条索引
+conflicts = [[{ extra = "cuda" }, { extra = "rocm" }]]
+# 三个索引均为可信源（官方 PyTorch、AMD 官方、阿里云镜像）。torch 的运行时依赖
+# 分散在不同索引上（triton 在镜像、设备算子在 AMD），需要跨索引取最优版本。
+index-strategy = "unsafe-best-match"
+
+# AMD 的 ROCm Windows 轮子把 triton 写进了元数据，但该索引只发布 Linux 版 triton，
+# Windows 上无法满足，torch 运行时也不加载它。这里按实际需要的依赖集重新声明，
+# 保留 ROCm 运行时与 gfx1152 设备算子包，去掉 triton。该覆盖只作用于这个 ROCm
+# 版本，Linux 上的 CUDA 版本仍按其自身元数据解析。
+[[tool.uv.dependency-metadata]]
+name = "torch"
+version = "2.14.0+rocm10.1.0"
+requires-dist = [
+    "filelock",
+    "typing-extensions>=4.10.0",
+    "setuptools>=77.0.3",
+    "sympy>=1.13.3",
+    "networkx>=2.5.1",
+    "jinja2",
+    "fsspec>=0.8.5",
+    "rocm[libraries]~=10.1.0",
+    "rocm-bootstrap",
+    "amd-torch-device-gfx1152==2.14.0+rocm10.1.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/anima"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+src = ["src", "tests", "scripts"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "UP"]
+
+[dependency-groups]
+dev = ["pytest>=9.0", "ruff>=0.17"]

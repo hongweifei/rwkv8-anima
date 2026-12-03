@@ -1,0 +1,32 @@
+data: data/dataset
+output: out/ar
+device: auto
+
+codebook_size: 4096
+max_tags: 24
+
+d_model: 768
+n_layer: 12
+n_head: 12
+ffn_ratio: 4.0
+chunk: 48
+grad_checkpoint: true
+deepembed: true
+rosa: true
+# 每层并联一个 DeepEmbedAttention 头
+dea_layers: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+
+epochs: 12
+batch_size: 16
+lr: 0.0008
+weight_decay: 0.01
+warmup_ratio: 0.05
+final_div_factor: 20
+grad_clip: 1.0
+bf16: true
+num_workers: 16
+log_interval: 20
+
+# 按固定种子切出验证集，用于观察过拟合
+val_ratio: 0.02
+split_seed: 0

@@ -1,0 +1,17 @@
+# 数据与训练产物不入库
+data/
+out/
+runs/
+.cache/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# 编辑器
+.vscode/
+.idea/

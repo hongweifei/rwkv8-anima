@@ -1,0 +1,24 @@
+data: data/dataset
+output: out/vq
+device: auto
+
+# 压缩倍率 8：512px 长边对应 64×64 的码网格
+downsample: 8
+base_channels: 128
+latent_dim: 256
+codebook_size: 4096
+
+# 比例桶以码网格 (高, 宽) 表示，像素尺寸为网格乘以压缩倍率
+buckets:
+  - [64, 64]
+  - [48, 64]
+  - [64, 48]
+  - [36, 64]
+
+epochs: 20
+batch_size: 8
+lr: 0.0001
+num_workers: 16
+log_interval: 20
+# 半精度前向降低 512 分辨率下的激活显存，量化距离在 float32 中计算
+bf16: true
