@@ -26,7 +26,8 @@ src/anima/
   rwkv8/wkv7_chunked.py  WKV-7 广义 delta 规则的分块并行计算
   rwkv8/rosa.py          在线后缀自动机与它的嵌入层
   rwkv8/dea.py           DeepEmbedAttention：带 KV 缓存的因果注意力
-  rwkv8/model.py         标签条件自回归图像语言模型
+  rwkv8/model.py         统一词表的自回归语言模型
+  tokens.py              词表布局与 IMG_START / IMG_END / GRID 标记
   vq/vqvae.py            矢量量化自编码器（全卷积，压缩倍率 16，码本 16384）
   data/buckets.py        比例分桶与分桶组批
   data/prepare.py        分片整理：保留比例、按长边缩放
@@ -143,6 +144,12 @@ uv run --no-sync anima sample --checkpoint out/ar/last.pt --vq-checkpoint out/vq
 ```
 
 `scripts/pipeline.py` 串起后四步，`scripts/run_remote.sh` 在训练机上一次性完成补分片、整理与训练，`scripts/bench_gpu.py` 按比例桶测步时，`scripts/bench_generate.py` 测逐张生成耗时，`scripts/vq_smoke.py` 用 128px 数据做量化器收敛冒烟。
+
+## 规模与吞吐
+
+统一词表 18,394 个 token，即共享码字 16,384、结构标记 10 个、标签 2,000 个。主干 12 层、768 维，DeepEmbed 与 DEA 的按 token 嵌入表取满秩，总参数 551.1M：主干词嵌入与输出头各 14.1M，DeepEmbed 表 12 × 18,394 × 768 共 169.5M，DEA 表 12 × 18,394 × 1,024 共 226.0M。
+
+5090 上 bf16 混合精度、批 32、序列 606 至 1,054 token 的实测为 1.27 秒/步、26,278 token/s，单轮 923 步约 20 分钟，峰值显存 26 GB。批大小的上限由显存决定：固定 1,050 token 的合成批实测批 8 占 10.6 GiB、批 16 占 12.4 GiB、批 24 占 14.5 GiB、批 32 占 16.7 GiB。
 
 ## 数据
 
