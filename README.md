@@ -12,7 +12,9 @@ DeepEmbed：每层 FFN 按输入 token 索引取一个可学习向量，乘到�
 
 ROSA：把在线后缀自动机对每个位置给出的下一 token 预测，经一张嵌入表映射后加到主干输入上，与官方 `251016_rosa_1bit_run.py` 中 `Emb_ROSA` 的用法一致。预测结果只依赖该位置及之前的 token，不构成对目标的泄漏。
 
-DeepEmbedAttention（DEA）：按公开结构定义实现的单头因果注意力。查询投影到 256 维；键与值先各投影到 32 维，再由升维矩阵与按 token 索引的嵌入相乘重建为 256 维键、D 维值，因此每 token 只需缓存 32+32 个值。每层并联一个头，输出加回残差流。
+DeepEmbedAttention（DEA）：按公开结构定义实现的单头因果注意力。查询投影到 256 维；键与值先各投影到 32 维，再由升维矩阵与按 token 索引的嵌入相乘重建为 256 维键、D 维值。32 维低秩投影省的是投影矩阵参数，缓存按重建后的完整维度计算，每 token 每层 1024 个值。每层并联一个头，输出加回残差流，12 层全部启用，不设滑动窗口。
+
+DeepEmbed 与 DEA 的按 token 索引嵌入表取满秩，不做低秩分解；词表扩张时按参数预算直接加宽词表，表达力优先。
 
 图像先经矢量量化压缩为离散码，再由主干以标签为条件逐 token 生成，最后解码回像素。
 
@@ -23,7 +25,7 @@ src/anima/
   rwkv8/block.py         RWKV-8 单块：WKV-7 时间混合 + 通道混合，带 DeepEmbed 调制
   rwkv8/wkv7_chunked.py  WKV-7 广义 delta 规则的分块并行计算
   rwkv8/rosa.py          在线后缀自动机与它的嵌入层
-  rwkv8/dea.py           DeepEmbedAttention：极小 KV 缓存的因果注意力
+  rwkv8/dea.py           DeepEmbedAttention：带 KV 缓存的因果注意力
   rwkv8/model.py         标签条件自回归图像语言模型
   vq/vqvae.py            矢量量化自编码器（全卷积，压缩倍率 8，码本 4096）
   data/buckets.py        比例分桶与分桶组批

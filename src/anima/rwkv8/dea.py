@@ -1,4 +1,4 @@
-"""DeepEmbedAttention（DEA）：带极小 KV 缓存的单头注意力。
+"""DeepEmbedAttention（DEA）：带 KV 缓存的单头注意力。
 
 结构按 RWKV-8 系列公开定义实现：
 
@@ -8,11 +8,14 @@
     v_low = W_v x                                    D → 32
     v     = ln_v(tanh(v_up(v_low)) * v_emb(idx))     32 → D，再乘按 token 索引的嵌入
 
-缓存只需 k_low 与 v_low 各 32 维。按 token 索引的嵌入不进入缓存，推理时按当前 token
-现场查表，因此整段上下文的 KV 缓存为每 token 64 个值。
+32 维低秩投影省的是投影矩阵的参数，不省缓存。
 
-注意力为标准因果缩放点积，输出的线性投影加回主干的残差流。计算量与序列长度平方
-成正比，因此按层选择性启用。
+缓存保存完整的键与值：键 256 维、值 D 维，每 token 每层 1024 个值。按 token 索引的
+嵌入不进入缓存，推理时按当前 token 现场查表重建。12 层、4096 token、fp32 下约 200 MB，
+16384 token 下约 805 MB。
+
+注意力为标准因果缩放点积，输出的线性投影加回主干的残差流。计算量与序列长度平方成
+正比；主干按全层启用，不设滑动窗口。
 """
 
 from __future__ import annotations
