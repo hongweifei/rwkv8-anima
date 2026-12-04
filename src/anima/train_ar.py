@@ -34,8 +34,16 @@ def build_arch(config: dict, layout: TokenLayout) -> AnimaConfig:
     )
 
 
-def train_ar(config_path: Path, resume: Path | None = None, weights_only: bool = False) -> None:
+def train_ar(
+    config_path: Path,
+    resume: Path | None = None,
+    weights_only: bool = False,
+    epochs: int | None = None,
+) -> None:
     config = load_config(config_path)
+    if epochs is not None:
+        # 从权重续训时按实际需要追加轮次，不必改配置文件
+        config["epochs"] = epochs
     device = resolve_device(config.get("device", "auto"))
     use_amp = bool(config.get("bf16", False))
     data_root = Path(config["data"])
@@ -101,6 +109,8 @@ def train_ar(config_path: Path, resume: Path | None = None, weights_only: bool =
         # 断点文件含优化器状态，在 CPU 上读取再逐张量拷回，避免占用显存
         state = torch.load(resume, map_location="cpu", weights_only=False)
         model.load_state_dict(state["model"])
+        # 最佳验证损失跨训练段延续，新一段不会用更差的权重覆盖 best.pt
+        best_val = state.get("val_loss", float("inf"))
         if weights_only:
             # 只复用权重：优化器与学习率调度重新开始，用于发散后换超参续训
             print(f"仅载入 {resume} 的权重，优化器与学习率调度从零开始")
@@ -108,7 +118,6 @@ def train_ar(config_path: Path, resume: Path | None = None, weights_only: bool =
             optimizer.load_state_dict(state["optimizer"])
             scheduler.load_state_dict(state["scheduler"])
             start_epoch = state["epoch"] + 1
-            best_val = state.get("val_loss", float("inf"))
         del state
 
     lengths = [dataset.sequence_length(index) for index in range(len(dataset))]
