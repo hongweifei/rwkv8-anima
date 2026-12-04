@@ -14,7 +14,7 @@ from .data import AnimeImageDataset, BucketBatchSampler, make_buckets
 from .data.buckets import DEFAULT_BUCKETS
 from .device import autocast_dtype, describe_device, maybe_autocast, resolve_device
 from .visual import save_image_grid
-from .vq import VQVAE
+from .vq import VQVAE, PerceptualLoss
 
 
 def train_vq(config_path: Path, resume: Path | None = None) -> None:
@@ -39,7 +39,10 @@ def train_vq(config_path: Path, resume: Path | None = None) -> None:
         latent_dim=config["latent_dim"],
         codebook_size=config["codebook_size"],
         restart_threshold=config.get("restart_threshold", 0.0),
+        ema_decay=config.get("codebook_ema_decay", 0.99),
     ).to(device)
+    perceptual_weight = config.get("perceptual_weight", 0.0)
+    perceptual = PerceptualLoss().to(device) if perceptual_weight > 0 else None
     optimizer = torch.optim.AdamW(model.parameters(), lr=config["lr"], betas=(0.5, 0.9), weight_decay=0.0)
     total_steps = config["epochs"] * len(loader)
     scheduler = torch.optim.lr_scheduler.OneCycleLR(
@@ -77,12 +80,20 @@ def train_vq(config_path: Path, resume: Path | None = None) -> None:
         started = time.time()
         progress = tqdm(loader, desc=f"第 {epoch + 1}/{config['epochs']} 轮", unit="步")
         total_loss = 0.0
+        total_recon = 0.0
+        total_perceptual = 0.0
         window_loss = 0.0
+        window_recon = 0.0
+        window_perceptual = 0.0
         for step, images in enumerate(progress, start=1):
             images = images.to(device, non_blocking=True)
             with maybe_autocast(device, use_amp):
                 output = model(images)
                 loss = output["loss"]
+                recon_loss = output["recon_loss"]
+                perceptual_loss = perceptual(output["reconstruction"], images) if perceptual is not None else None
+                if perceptual_loss is not None:
+                    loss = loss + perceptual_weight * perceptual_loss
             optimizer.zero_grad(set_to_none=True)
             scaler.scale(loss).backward()
             scaler.unscale_(optimizer)
@@ -92,16 +103,29 @@ def train_vq(config_path: Path, resume: Path | None = None) -> None:
             scheduler.step()
 
             loss_value = loss.item()
+            recon_value = recon_loss.item()
             total_loss += loss_value
+            total_recon += recon_value
             window_loss += loss_value
+            window_recon += recon_value
+            if perceptual_loss is not None:
+                perceptual_value = perceptual_loss.item()
+                total_perceptual += perceptual_value
+                window_perceptual += perceptual_value
             if step % config["log_interval"] == 0:
-                progress.set_postfix(
-                    loss=f"{window_loss / config['log_interval']:.4f}",
-                    ppl=f"{output['perplexity'].item():.0f}",
-                    codes=f"{torch.unique(output['codes']).numel()}",
-                    lr=f"{scheduler.get_last_lr()[0]:.2e}",
-                )
+                postfix = {
+                    "loss": f"{window_loss / config['log_interval']:.4f}",
+                    "l1": f"{window_recon / config['log_interval']:.4f}",
+                    "ppl": f"{output['perplexity'].item():.0f}",
+                    "codes": f"{torch.unique(output['codes']).numel()}",
+                    "lr": f"{scheduler.get_last_lr()[0]:.2e}",
+                }
+                if perceptual is not None:
+                    postfix["perc"] = f"{window_perceptual / config['log_interval']:.4f}"
+                progress.set_postfix(**postfix)
                 window_loss = 0.0
+                window_recon = 0.0
+                window_perceptual = 0.0
 
         model.eval()
         with torch.no_grad():
@@ -111,17 +135,21 @@ def train_vq(config_path: Path, resume: Path | None = None) -> None:
                     reconstruction, out_dir / f"samples-epoch{epoch + 1:03d}-{grid_h}x{grid_w}.png"
                 )
 
-        epoch_loss = total_loss / step
+        # 最优检查点按 L1 重建损失挑选，与是否启用感知损失无关，两轮训练之间可比
+        epoch_recon = total_recon / step
         state = {
             "model": model.state_dict(),
             "optimizer": optimizer.state_dict(),
             "scheduler": scheduler.state_dict(),
             "epoch": epoch,
-            "best_loss": min(best_loss, epoch_loss),
+            "best_loss": min(best_loss, epoch_recon),
             "config": config,
         }
         torch.save(state, out_dir / "last.pt")
-        if epoch_loss < best_loss:
-            best_loss = epoch_loss
+        if epoch_recon < best_loss:
+            best_loss = epoch_recon
             torch.save(state, out_dir / "best.pt")
-        print(f"第 {epoch + 1} 轮耗时 {time.time() - started:.0f}s，重建损失 {epoch_loss:.4f}")
+        summary = f"第 {epoch + 1} 轮耗时 {time.time() - started:.0f}s，L1 重建损失 {epoch_recon:.4f}"
+        if perceptual is not None:
+            summary += f"，感知损失 {total_perceptual / step:.4f}，总损失 {total_loss / step:.4f}"
+        print(summary)

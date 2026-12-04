@@ -68,7 +68,6 @@ def test_vq_trains_on_cpu() -> None:
 
 
 def test_language_model_trains_and_generates_on_cpu() -> None:
-    device = torch.device("cpu")
     layout = TokenLayout(n_image=16, n_tag=8)
     config = AnimaConfig(
         layout=layout,
