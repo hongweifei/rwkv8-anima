@@ -81,9 +81,10 @@ class VectorQuantizer(nn.Module):
         nn.init.normal_(self.codebook.weight)
         with torch.no_grad():
             self.codebook.weight.copy_(F.normalize(self.codebook.weight, dim=-1))
-        # 累积量随状态保存，续训时码本统计与权重同步恢复
-        self.register_buffer("ema_count", torch.zeros(codebook_size))
-        self.register_buffer("ema_weight", torch.zeros(codebook_size, dim))
+        # 累积量只用于训练中的码本更新，不进入状态字典：推理不需要它，
+        # 续训时从零重新累积，一步之内即可覆盖到当前分布
+        self.register_buffer("ema_count", torch.zeros(codebook_size), persistent=False)
+        self.register_buffer("ema_weight", torch.zeros(codebook_size, dim), persistent=False)
 
     def nearest(self, flat: torch.Tensor) -> torch.Tensor:
         """单位球面上的最近码字索引，flat 形状 (查询数, 维)。"""
