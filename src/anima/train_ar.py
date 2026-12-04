@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import time
 from pathlib import Path
 
@@ -33,7 +34,7 @@ def build_arch(config: dict, layout: TokenLayout) -> AnimaConfig:
     )
 
 
-def train_ar(config_path: Path, resume: Path | None = None) -> None:
+def train_ar(config_path: Path, resume: Path | None = None, weights_only: bool = False) -> None:
     config = load_config(config_path)
     device = resolve_device(config.get("device", "auto"))
     use_amp = bool(config.get("bf16", False))
@@ -97,12 +98,18 @@ def train_ar(config_path: Path, resume: Path | None = None) -> None:
     start_epoch = 0
     best_val = float("inf")
     if resume is not None:
-        state = torch.load(resume, map_location=device, weights_only=False)
+        # 断点文件含优化器状态，在 CPU 上读取再逐张量拷回，避免占用显存
+        state = torch.load(resume, map_location="cpu", weights_only=False)
         model.load_state_dict(state["model"])
-        optimizer.load_state_dict(state["optimizer"])
-        scheduler.load_state_dict(state["scheduler"])
-        start_epoch = state["epoch"] + 1
-        best_val = state.get("val_loss", float("inf"))
+        if weights_only:
+            # 只复用权重：优化器与学习率调度重新开始，用于发散后换超参续训
+            print(f"仅载入 {resume} 的权重，优化器与学习率调度从零开始")
+        else:
+            optimizer.load_state_dict(state["optimizer"])
+            scheduler.load_state_dict(state["scheduler"])
+            start_epoch = state["epoch"] + 1
+            best_val = state.get("val_loss", float("inf"))
+        del state
 
     lengths = [dataset.sequence_length(index) for index in range(len(dataset))]
     print(
@@ -136,6 +143,7 @@ def train_ar(config_path: Path, resume: Path | None = None) -> None:
         total_loss = 0.0
         window_loss = 0.0
         window_tokens = 0
+        bad_steps = 0
         progress = tqdm(loader, desc=f"第 {epoch + 1}/{config['epochs']} 轮", unit="步")
         for step, batch in enumerate(progress, start=1):
             input_ids = batch["input_ids"].to(device, non_blocking=True)
@@ -145,6 +153,19 @@ def train_ar(config_path: Path, resume: Path | None = None) -> None:
 
             with maybe_autocast(device, use_amp):
                 _, loss = model(input_ids, targets, loss_mask, predicted)
+
+            # 分块时间混合在极端序列上可能出现非有限值，跳过该步并计数，连续出现即停止
+            if not torch.isfinite(loss):
+                bad_steps += 1
+                optimizer.zero_grad(set_to_none=True)
+                scheduler.step()
+                progress.set_postfix(nan=bad_steps, lr=f"{scheduler.get_last_lr()[0]:.2e}")
+                if bad_steps >= 5:
+                    raise SystemExit(
+                        f"连续 {bad_steps} 步损失非有限值，训练停止：降低 lr 或把 chunk 调小"
+                    )
+                continue
+            bad_steps = 0
 
             optimizer.zero_grad(set_to_none=True)
             scaler.scale(loss).backward()
@@ -169,7 +190,6 @@ def train_ar(config_path: Path, resume: Path | None = None) -> None:
         epoch_loss = total_loss / step
         val_loss = evaluate()
         model.train()
-
         state = {
             "model": model.state_dict(),
             "optimizer": optimizer.state_dict(),
@@ -195,7 +215,8 @@ def train_ar(config_path: Path, resume: Path | None = None) -> None:
             "val_indices": val_indices,
         }
         torch.save(state, out_dir / "last.pt")
-        if val_loss < best_val:
+        # 验证损失非有限时不覆盖最优权重
+        if math.isfinite(val_loss) and val_loss < best_val:
             best_val = val_loss
             torch.save(state, out_dir / "best.pt")
         print(

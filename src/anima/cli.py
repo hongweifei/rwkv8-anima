@@ -63,9 +63,10 @@ def encode(
 def train_ar_command(
     config: Path = typer.Option(..., exists=True, help="自回归训练配置"),
     resume: Path | None = typer.Option(None, exists=True, help="断点续训"),
+    weights_only: bool = typer.Option(False, help="只载入权重，优化器与调度重新开始"),
 ) -> None:
     """训练 RWKV-8 自回归主干。"""
-    train_ar(config, resume)
+    train_ar(config, resume, weights_only)
 
 
 @app.command()

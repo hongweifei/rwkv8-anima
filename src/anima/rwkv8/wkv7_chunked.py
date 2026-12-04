@@ -16,16 +16,21 @@
 衰减只出现在 ũ、ṽ 的归一与输出的还原上，块内标量项是原始内积，因此块内需要一次
 严格下三角求解，块间按块传递状态。串行的 Python 迭代次数从 T 降到 T/chunk。
 
-数值约束：ṽ = v / Λ 的放大倍数上界为 Λ^-1。w 的下界是 exp(-1/sqrt(e)) ≈ 0.545，
-块长 16 时放大上界约 1.9e4 倍；块长 48 时长链上界升到 1e12 量级，但块内全程 fp32
-计算、输出端再由 Λ 还原，实测最坏衰减（全通道取 0.545、序列 96）下相对误差仍低于
-1e-3，见 tests/test_wkv7_chunked.py。块长取 48 可以把长序列的块数降到原来的三分之一，
-显著减少小算子调度开销。
+数值约束：块内需先除 Λ_j 再乘 Λ_i，Λ 的倒数量级随块长指数上升。块长 48、通道衰减
+取到初值下界 exp(-1/sqrt(e)) ≈ 0.545 时，倒数量级可达 1e13，两项大数相减造成灾难性
+抵消，训练中表现为损失从 2.94 直接跳到 NaN 后不再恢复。因此把块内累计对数衰减截到
+下限 -10（放大倍数上界 2.2e4），实测最坏衰减下相对误差低于 1e-3，并新增
+tests/test_wkv7_chunked.py 的稳定性用例。截断只影响块内极短记忆通道对 15 步以前
+位置的区分度，块间状态传递照常携带长程信息，块长仍取 48 以保留小算子调度开销的
+优势。测试里可以把 log_decay_floor 设为 None 做无截断的等价性比对。
 """
 
 from __future__ import annotations
 
 import torch
+
+# 块内累计对数衰减的下限，把 1/Λ 的放大倍数限制在 exp(10) ≈ 2.2e4
+LOG_DECAY_FLOOR = -10.0
 
 
 def _solve_unit_lower(system: torch.Tensor, rhs: torch.Tensor) -> torch.Tensor:
@@ -45,11 +50,13 @@ def chunked_wkv(
     k_write: torch.Tensor | None = None,
     state: torch.Tensor | None = None,
     chunk: int = 8,
+    log_decay_floor: float | None = LOG_DECAY_FLOOR,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """分块计算 WKV-7 输出。
 
     参数形状均为 (B, H, T, C)，state 为 (B, H, C, C)，沿值通道保存历史。
     k 是状态读出的键，k_write 是写入项 v k^T 所用的键（缺省与 k 相同）。
+    log_decay_floor 截断块内累计对数衰减，传 None 得到无截断的精确递推。
     返回 (y, state)，y 形状 (B, H, T, C)。
     """
     if k_write is None:
@@ -80,7 +87,10 @@ def chunked_wkv(
             t[:, :, start:end] for t in (r, k, c, v, w, k_write)
         )
 
-        decay = torch.exp(torch.cumsum(torch.log(ww.clamp_min(1e-6)), dim=2))  # Λ_i
+        log_decay = torch.cumsum(torch.log(ww.clamp_min(1e-6)), dim=2)
+        if log_decay_floor is not None:
+            log_decay = log_decay.clamp_min(log_decay_floor)
+        decay = torch.exp(log_decay)  # Λ_i
         inv_decay = 1.0 / decay
 
         v_norm = wv * inv_decay  # ṽ_j = v_j / Λ_j

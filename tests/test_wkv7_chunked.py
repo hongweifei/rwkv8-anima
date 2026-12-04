@@ -39,7 +39,7 @@ def make_inputs(batch=3, heads=2, steps=20, width=8, seed=0):
 def test_matches_sequential(chunk: int, steps: int) -> None:
     r, k, c, v, w = make_inputs(steps=steps)
     expected, expected_state = sequential_wkv(r, k, c, v, w)
-    actual, actual_state = chunked_wkv(r, k, c, v, w, chunk=chunk)
+    actual, actual_state = chunked_wkv(r, k, c, v, w, chunk=chunk, log_decay_floor=None)
     assert torch.allclose(actual, expected, atol=2e-4, rtol=2e-3), (
         (actual - expected).abs().max().item()
     )
@@ -52,11 +52,12 @@ def test_state_carries_across_calls() -> None:
     expected, expected_state = sequential_wkv(r, k, c, v, w)
 
     head_out, head_state = chunked_wkv(
-        r[:, :, :11], k[:, :, :11], c[:, :, :11], v[:, :, :11], w[:, :, :11], chunk=4
+        r[:, :, :11], k[:, :, :11], c[:, :, :11], v[:, :, :11], w[:, :, :11],
+        chunk=4, log_decay_floor=None,
     )
     tail_out, tail_state = chunked_wkv(
         r[:, :, 11:], k[:, :, 11:], c[:, :, 11:], v[:, :, 11:], w[:, :, 11:],
-        state=head_state, chunk=4,
+        state=head_state, chunk=4, log_decay_floor=None,
     )
     actual = torch.cat([head_out, tail_out], dim=2)
     assert torch.allclose(actual, expected, atol=2e-5, rtol=2e-4)
@@ -87,6 +88,21 @@ def test_worst_case_decay_matches_sequential(chunk: int) -> None:
     r, k, c, v, w = make_inputs(steps=96, seed=3)
     w = torch.full_like(w, 0.545)
     expected, _ = sequential_wkv(r, k, c, v, w)
-    actual, _ = chunked_wkv(r, k, c, v, w, chunk=chunk)
+    actual, _ = chunked_wkv(r, k, c, v, w, chunk=chunk, log_decay_floor=None)
     relative = (actual - expected).abs().max().item() / expected.abs().max().item()
     assert relative < 1e-3, relative
+
+
+def test_decay_floor_bounds_amplification() -> None:
+    """衰减取到下界时，截断把块内放大倍数限制住，输出与梯度都保持有限。"""
+    r, k, c, v, w = make_inputs(steps=96, seed=5)
+    w = torch.full_like(w, 0.545)
+    for tensor in (r, k, c, v, w):
+        tensor.requires_grad_(True)
+    out, state = chunked_wkv(r, k, c, v, w, chunk=48)
+    assert torch.isfinite(out).all() and torch.isfinite(state).all()
+    assert out.abs().max() < 1e3
+    (out.sum() + state.sum()).backward()
+    for tensor in (r, k, c, v, w):
+        assert torch.isfinite(tensor.grad).all()
+        assert tensor.grad.abs().max() < 1e6
