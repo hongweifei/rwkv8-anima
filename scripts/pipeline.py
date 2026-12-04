@@ -50,7 +50,7 @@ def main() -> None:
     parser.add_argument("--ar-config", type=Path, default=ROOT / "configs/ar.yaml")
     parser.add_argument("--data", type=Path, default=ROOT / "data/dataset")
     parser.add_argument("--prompt", default="1girl, solo, smile")
-    parser.add_argument("--grid", default="64x64", help="采样码网格，格式 高x宽")
+    parser.add_argument("--grid", default="32x32", help="采样码网格，格式 高x宽")
     parser.add_argument("--num", type=int, default=12)
     parser.add_argument("--skip-vq", action="store_true", help="复用已有分词器，直接从编码开始")
     options = parser.parse_args()
