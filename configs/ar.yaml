@@ -2,8 +2,14 @@ data: data/dataset
 output: out/ar
 device: auto
 
-codebook_size: 4096
+codebook_size: 16384
 max_tags: 24
+# 与分词器一致的比例桶，个数决定词表里的网格标记数
+buckets:
+  - [32, 32]
+  - [24, 32]
+  - [32, 24]
+  - [18, 32]
 
 d_model: 768
 n_layer: 12

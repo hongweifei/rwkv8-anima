@@ -1,4 +1,27 @@
-"""词表布局：图像离散码在前，特殊符号居中，标签词在后。"""
+"""统一词表：图像码与文本码共用同一段码字，模态靠位置与边界标记区分。
+
+词表布局::
+
+    [0, n_image)                共享码本，图像块与文本块都用这段码字
+    n_image + 0                 BOS
+    n_image + 1                 SEP，段与段的分隔
+    n_image + 2                 EOS，整条序列结束
+    n_image + 3                 PAD，补齐用，不参与损失
+    n_image + 4                 IMG_START，图像段开始
+    n_image + 5                 IMG_END，图像段结束
+    n_image + 6 …               GRID，码网格尺寸标记，每种比例桶一个
+    ................................................ 之后是 TAG，标签词表
+
+四种任务的序列形态::
+
+    T2T  [BOS, 文本…, SEP, 文本…, EOS]
+    T2I  [BOS, 文本…, SEP, IMG_START, GRID, 码…, IMG_END, EOS]
+    I2T  [BOS, IMG_START, GRID, 码…, IMG_END, SEP, 文本…, EOS]
+    I2I  [BOS, IMG_START, GRID, 码…, IMG_END, SEP, 文本…, SEP, IMG_START, GRID, 码…, IMG_END, EOS]
+
+模态不靠专属嵌入区分，只靠 IMG_START 与 IMG_END 划定图像段的边界，这是交错序列
+能够连续生成的前提。
+"""
 
 from __future__ import annotations
 
@@ -7,10 +30,9 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class TokenLayout:
-    """一条训练序列的结构为 [BOS, 标签…, SEP, 图像码…, EOS]。"""
-
     n_image: int
-    n_tag: int
+    n_tag: int = 0
+    n_grid: int = 4
 
     @property
     def bos(self) -> int:
@@ -29,8 +51,29 @@ class TokenLayout:
         return self.n_image + 3
 
     @property
-    def vocab_size(self) -> int:
-        return self.n_image + 4 + self.n_tag
+    def img_start(self) -> int:
+        return self.n_image + 4
+
+    @property
+    def img_end(self) -> int:
+        return self.n_image + 5
+
+    @property
+    def n_special(self) -> int:
+        """码字之后的固定标记数量，即 BOS 到 GRID 的占用。"""
+        return 6 + self.n_grid
+
+    def grid_id(self, index: int) -> int:
+        if not 0 <= index < self.n_grid:
+            raise IndexError(f"网格标记下标 {index} 超出范围 0…{self.n_grid - 1}")
+        return self.n_image + 6 + index
 
     def tag_id(self, index: int) -> int:
-        return self.n_image + 4 + index
+        return self.n_image + self.n_special + index
+
+    @property
+    def vocab_size(self) -> int:
+        return self.n_image + self.n_special + self.n_tag
+
+    def is_code(self, token: int) -> bool:
+        return 0 <= token < self.n_image

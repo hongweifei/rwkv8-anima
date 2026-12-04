@@ -63,7 +63,7 @@ def test_bucket_sampler_groups_sizes(tmp_path: Path) -> None:
 def test_code_dataset_variable_length(tmp_path: Path) -> None:
     sizes = [(256, 256), (180, 256), (256, 180), (120, 256)]
     _make_dataset(tmp_path, sizes)
-    layout = TokenLayout(n_image=64, n_tag=10)
+    layout = TokenLayout(n_image=64, n_tag=10, n_grid=4)
     lengths = np.array([64, 48, 48, 32], dtype=np.int64)
     offsets = np.zeros(len(lengths) + 1, dtype=np.int64)
     np.cumsum(lengths, out=offsets[1:])
@@ -73,13 +73,21 @@ def test_code_dataset_variable_length(tmp_path: Path) -> None:
 
     vocab = ["1girl", "smile"]
     dataset = CodeDataset(tmp_path, layout, vocab, max_tags=4)
-    assert dataset.sequence_length(0) == 1 + 4 + 1 + 64 + 1
-    assert dataset.sequence_length(3) == 1 + 4 + 1 + 32 + 1
+    assert dataset.sequence_length(0) == 1 + 4 + 1 + 2 + 64 + 2
+    assert dataset.sequence_length(3) == 1 + 4 + 1 + 2 + 32 + 2
 
     sample = dataset[0]
     assert sample["input_ids"].shape == (dataset.sequence_length(0) - 1,)
-    assert sample["targets"].max() <= layout.n_image
-    assert int(sample["loss_mask"].sum()) == 65
+    assert sample["targets"].max() < layout.vocab_size
+    assert int(sample["loss_mask"].sum()) == 66
+    # 序列结构为 [BOS, 标签…, SEP, IMG_START, GRID, 码…, IMG_END, EOS]
+    tokens = sample["input_ids"]
+    assert int(tokens[0]) == layout.bos
+    assert int(tokens[5]) == layout.sep
+    assert int(tokens[6]) == layout.img_start
+    assert int(tokens[7]) == layout.grid_id(dataset.grid_index[(8, 8)])
+    assert int(sample["targets"][-2]) == layout.img_end
+    assert int(sample["targets"][-1]) == layout.eos
 
     sampler = BucketBatchSampler(dataset.assignments, batch_size=1, shuffle=False, drop_last=True)
     for batch in sampler:

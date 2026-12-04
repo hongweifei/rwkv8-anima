@@ -43,7 +43,7 @@ def train_ar(config_path: Path, resume: Path | None = None, weights_only: bool =
     out_dir.mkdir(parents=True, exist_ok=True)
 
     vocab = load_tag_vocab(data_root)
-    layout = TokenLayout(n_image=config["codebook_size"], n_tag=len(vocab))
+    layout = TokenLayout(n_image=config["codebook_size"], n_tag=len(vocab), n_grid=len(config["buckets"]))
     dataset = CodeDataset(
         data_root, layout, vocab, max_tags=config["max_tags"], rosa=config.get("rosa", False)
     )
@@ -212,6 +212,7 @@ def train_ar(config_path: Path, resume: Path | None = None, weights_only: bool =
             "codebook_size": config["codebook_size"],
             "max_tags": config["max_tags"],
             "buckets": [list(grid) for grid in sorted(set(dataset.assignments))],
+            "grids": [list(grid) for grid in dataset.grids_order],
             "val_indices": val_indices,
         }
         torch.save(state, out_dir / "last.pt")

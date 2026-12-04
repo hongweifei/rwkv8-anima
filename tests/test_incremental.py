@@ -53,12 +53,21 @@ def test_generate_batch_shapes() -> None:
     layout = model.cfg.layout
     prefix = torch.zeros(3, 5, dtype=torch.long)
     prefix[:, 0] = layout.bos
-    prefix[:, -1] = layout.sep
+    prefix[:, -3] = layout.sep
+    prefix[:, -2] = layout.img_start
+    prefix[:, -1] = layout.grid_id(0)
 
-    codes = model.generate_batch(prefix, 12, temperature=1.0, top_k=8)
-    assert len(codes) == 3
-    assert all(len(row) <= 12 for row in codes)
-    assert all(0 <= code < layout.n_image for row in codes for code in row)
+    rows = model.generate_batch(
+        prefix,
+        12,
+        temperature=1.0,
+        top_k=8,
+        stop_tokens={layout.img_end, layout.eos},
+        allowed_tokens=set(range(layout.n_image)),
+    )
+    assert len(rows) == 3
+    assert all(len(row) <= 12 for row in rows)
+    assert all(layout.is_code(token) for row in rows for token in row)
 
 
 def test_rosa_state_matches_sequence() -> None:

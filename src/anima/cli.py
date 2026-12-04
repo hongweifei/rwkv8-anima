@@ -79,7 +79,7 @@ def sample(
     top_k: int = typer.Option(64, help="截断采样范围"),
     seed: int = typer.Option(0, help="随机种子"),
     output: Path = typer.Option(Path("out/sample.png"), help="输出图片"),
-    grid: str = typer.Option("64x64", help="生成码网格，格式 高x宽"),
+    grid: str = typer.Option("32x32", help="生成码网格，格式 高x宽"),
 ) -> None:
     """按标签生成图像。"""
     height, _, width = grid.partition("x")

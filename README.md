@@ -38,7 +38,16 @@ configs/                 训练配置
 tests/                   形状、因果性、分桶与分块—串行数值一致性测试
 ```
 
-序列布局为 `[BOS, 标签…, SEP, 图像码…, EOS]`，损失只计图像码与结束符。
+序列形态随任务而定，四种形态共用一份词表：
+
+```
+T2T  [BOS, 文本…, SEP, 文本…, EOS]
+T2I  [BOS, 文本…, SEP, IMG_START, GRID, 码…, IMG_END, EOS]
+I2T  [BOS, IMG_START, GRID, 码…, IMG_END, SEP, 文本…, EOS]
+I2I  [BOS, IMG_START, GRID, 码…, IMG_END, SEP, 文本…, SEP, IMG_START, GRID, 码…, IMG_END, EOS]
+```
+
+词表依次为共享码字 `[0, 16384)`、BOS、SEP、EOS、PAD、IMG_START、IMG_END、四个网格标记、标签词。模态没有专属嵌入，图像段靠 IMG_START 与 IMG_END 划定边界，这是模型能够连续生成图文交错序列的前提。损失只计图像码、IMG_END 与 EOS。
 
 ## 多尺寸支持
 

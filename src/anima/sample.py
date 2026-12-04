@@ -16,7 +16,9 @@ from .vq import VQVAE
 def load_ar(checkpoint: Path, device: torch.device) -> tuple[AnimaLM, dict]:
     state = torch.load(checkpoint, map_location="cpu", weights_only=False)
     vocab = state["vocab"]
-    layout = TokenLayout(n_image=state["codebook_size"], n_tag=len(vocab))
+    layout = TokenLayout(
+        n_image=state["codebook_size"], n_tag=len(vocab), n_grid=len(state["grids"])
+    )
     arch = AnimaConfig(layout=layout, **state["arch"])
     model = AnimaLM(arch)
     model.load_state_dict(state["model"])
@@ -36,7 +38,8 @@ def load_vq(checkpoint: Path, device: torch.device) -> VQVAE:
     return model.to(device).eval()
 
 
-def build_prefix(model: AnimaLM, state: dict, prompt: str) -> torch.Tensor:
+def build_prefix(model: AnimaLM, state: dict, prompt: str, grid_index: int) -> torch.Tensor:
+    """按 [BOS, 标签…, SEP, IMG_START, GRID] 拼出采样前缀。"""
     layout = model.cfg.layout
     tag_index = {tag: index for index, tag in enumerate(state["vocab"])}
     tags = [tag.strip() for tag in prompt.split(",") if tag.strip()]
@@ -45,11 +48,13 @@ def build_prefix(model: AnimaLM, state: dict, prompt: str) -> torch.Tensor:
         print(f"忽略词表外标签: {', '.join(unknown)}")
     known = [tag_index[tag] for tag in tags if tag in tag_index][: state["max_tags"]]
 
-    ids = torch.full((1, 1 + state["max_tags"] + 1), layout.pad, dtype=torch.long)
+    ids = torch.full((1, state["max_tags"] + 4), layout.pad, dtype=torch.long)
     ids[0, 0] = layout.bos
     for position, tag_id in enumerate(known):
         ids[0, 1 + position] = layout.tag_id(tag_id)
-    ids[0, -1] = layout.sep
+    ids[0, -3] = layout.sep
+    ids[0, -2] = layout.img_start
+    ids[0, -1] = layout.grid_id(grid_index)
     return ids
 
 
@@ -68,16 +73,26 @@ def sample_images(
     model, state = load_ar(checkpoint, device)
     vq = load_vq(vq_checkpoint, device)
     generator = torch.Generator(device="cpu").manual_seed(seed)
+    layout = model.cfg.layout
 
-    prefix = build_prefix(model, state, prompt).to(device)
+    grids = [tuple(int(value) for value in item) for item in state["grids"]]
+    if tuple(grid) not in grids:
+        raise ValueError(f"比例桶 {tuple(grid)} 不在训练时的网格列表 {grids} 中")
+    prefix = build_prefix(model, state, prompt, grids.index(tuple(grid))).to(device)
     code_length = grid[0] * grid[1]
     prefixes = prefix.expand(num_images, -1).contiguous()
-    codes = model.generate_batch(prefixes, code_length, temperature, top_k, generator)
+    stop = {layout.img_end, layout.eos}
+    allow = set(range(layout.n_image)) | stop
+    rows = model.generate_batch(
+        prefixes, code_length + 1, temperature, top_k, generator, stop, allow
+    )
     batch = []
-    for row in codes:
-        if len(row) < code_length:
-            row = row + [row[-1] if row else 0] * (code_length - len(row))
-        batch.append(torch.tensor(row[:code_length], dtype=torch.long))
+    for row in rows:
+        # 只保留图像码，遇到停止符即截断
+        codes = [token for token in row if layout.is_code(token)][:code_length]
+        if len(codes) < code_length:
+            codes += [codes[-1] if codes else 0] * (code_length - len(codes))
+        batch.append(torch.tensor(codes, dtype=torch.long))
 
     with torch.no_grad():
         images = vq.decode_from_codes(torch.stack(batch).to(device), grid)

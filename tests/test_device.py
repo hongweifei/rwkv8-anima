@@ -84,12 +84,15 @@ def test_language_model_trains_and_generates_on_cpu() -> None:
     )
     model = AnimaLM(config)
     inputs = torch.randint(0, layout.vocab_size, (2, 12))
-    targets = torch.randint(0, layout.n_image + 1, (2, 12))
+    targets = torch.randint(0, layout.vocab_size, (2, 12))
     _, loss = model(inputs, targets)
     loss.backward()
 
-    prefix = torch.zeros(1, 3, dtype=torch.long)
+    prefix = torch.zeros(1, 4, dtype=torch.long)
     prefix[:, 0] = layout.bos
-    prefix[:, -1] = layout.sep
-    codes = model.generate_batch(prefix, 6, top_k=4)
+    prefix[:, -2] = layout.sep
+    prefix[:, -1] = layout.img_start
+    codes = model.generate_batch(
+        prefix, 6, top_k=4, allowed_tokens=set(range(layout.n_image))
+    )
     assert all(code < layout.n_image for code in codes[0])

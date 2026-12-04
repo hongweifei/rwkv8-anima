@@ -20,18 +20,22 @@ def test_layout_ids() -> None:
     assert layout.sep == 17
     assert layout.eos == 18
     assert layout.pad == 19
-    assert layout.vocab_size == 28
-    assert layout.tag_id(0) == 20
+    assert layout.img_start == 20
+    assert layout.img_end == 21
+    assert layout.grid_id(0) == 22
+    assert layout.grid_id(3) == 25
+    assert layout.tag_id(0) == 26
+    assert layout.vocab_size == 34
 
 
 def test_forward_and_loss() -> None:
     model = make_model()
     layout = model.cfg.layout
     sequence = torch.tensor([[layout.bos, layout.tag_id(1), layout.sep, 3, 4, 5, layout.eos]])
-    # 目标与输入错一位，前缀部分不计损失，结束符映射到输出头末位
-    targets = torch.tensor([[-100, -100, -100, 4, 5, layout.n_image]])
+    # 目标与输入错一位，前缀部分不计损失
+    targets = torch.tensor([[-100, -100, -100, 4, 5, layout.eos]])
     logits, loss = model(sequence[:, :-1], targets)
-    assert logits.shape == (1, 6, layout.n_image + 1)
+    assert logits.shape == (1, 6, layout.vocab_size)
     assert loss.ndim == 0
     assert torch.isfinite(loss)
 
@@ -40,7 +44,7 @@ def test_loss_mask_ignores_prefix() -> None:
     model = make_model()
     layout = model.cfg.layout
     sequence = torch.tensor([[layout.bos, layout.tag_id(1), layout.sep, 3, 4, 5, layout.eos]])
-    targets = torch.tensor([[-100, -100, -100, 4, 5, layout.n_image]])
+    targets = torch.tensor([[-100, -100, -100, 4, 5, layout.eos]])
     mask = torch.tensor([[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]])
     _, masked_loss = model(sequence[:, :-1], targets, mask)
     _, full_loss = model(sequence[:, :-1], targets)
@@ -54,11 +58,15 @@ def test_loss_mask_ignores_prefix() -> None:
 def test_generate_prefix() -> None:
     model = make_model()
     layout = model.cfg.layout
-    prefix = torch.tensor([[layout.bos, layout.tag_id(0), layout.sep]])
+    prefix = torch.tensor([[layout.bos, layout.tag_id(0), layout.sep, layout.img_start, layout.grid_id(0)]])
     generator = torch.Generator().manual_seed(0)
-    codes = model.generate(prefix, 8, temperature=1.0, top_k=4, generator=generator)
+    codes = model.generate(
+        prefix, 8, temperature=1.0, top_k=4, generator=generator,
+        stop_tokens={layout.img_end, layout.eos},
+        allowed_tokens=set(range(layout.n_image)),
+    )
     assert len(codes) <= 8
-    assert all(0 <= code < layout.n_image for code in codes)
+    assert all(layout.is_code(code) for code in codes)
 
 
 def test_deepembed_is_identity_at_init() -> None:
@@ -109,8 +117,12 @@ def test_rosa_feature_changes_output() -> None:
 def test_generate_with_rosa() -> None:
     model = make_rosa_model()
     layout = model.cfg.layout
-    prefix = torch.tensor([[layout.bos, layout.tag_id(0), layout.sep]])
+    prefix = torch.tensor([[layout.bos, layout.tag_id(0), layout.sep, layout.img_start, layout.grid_id(0)]])
     generator = torch.Generator().manual_seed(0)
-    codes = model.generate(prefix, 6, temperature=1.0, top_k=4, generator=generator)
+    codes = model.generate(
+        prefix, 6, temperature=1.0, top_k=4, generator=generator,
+        stop_tokens={layout.img_end, layout.eos},
+        allowed_tokens=set(range(layout.n_image)),
+    )
     assert len(codes) <= 6
-    assert all(0 <= code < layout.n_image for code in codes)
+    assert all(layout.is_code(code) for code in codes)
