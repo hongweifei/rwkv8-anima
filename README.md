@@ -27,7 +27,7 @@ src/anima/
   rwkv8/rosa.py          在线后缀自动机与它的嵌入层
   rwkv8/dea.py           DeepEmbedAttention：带 KV 缓存的因果注意力
   rwkv8/model.py         标签条件自回归图像语言模型
-  vq/vqvae.py            矢量量化自编码器（全卷积，压缩倍率 8，码本 4096）
+  vq/vqvae.py            矢量量化自编码器（全卷积，压缩倍率 16，码本 16384）
   data/buckets.py        比例分桶与分桶组批
   data/prepare.py        分片整理：保留比例、按长边缩放
   data/dataset.py        像素数据集、变长码数据集
@@ -44,7 +44,7 @@ tests/                   形状、因果性、分桶与分块—串行数值一�
 
 图像不再统一裁成方图。整理阶段按长边 576 缩放并保留原始比例，训练阶段按比例桶裁切到目标尺寸，因此同一套权重可以生成多种比例。
 
-比例桶以码网格 `(高, 宽)` 定义，像素尺寸等于网格乘以压缩倍率。当前四桶为 `64×64`、`48×64`、`64×48`、`36×64`，对应 512px 方图、横图与两种竖图。序列长度随网格面积变化，约 2,330 至 4,125 个 token，由 `BucketBatchSampler` 按桶分组出批，保证同一批内尺寸一致。
+比例桶以码网格 `(高, 宽)` 定义，像素尺寸等于网格乘以压缩倍率。当前四桶为 `32×32`、`24×32`、`32×24`、`18×32`，对应 512px 方图、横图与两种竖图。序列长度随网格面积变化，约 580 至 1,024 个 token，由 `BucketBatchSampler` 按桶分组出批，保证同一批内尺寸一致。
 
 ## 量化器的归一化
 
@@ -58,7 +58,7 @@ tests/                   形状、因果性、分桶与分块—串行数值一�
 
 - 时间混合：WKV 的递归状态 `(B, H, C, C)`，每步只按值通道缩放一次，代价与序列长度无关，见 `wkv_step`。
 - token shift：时间混合与通道混合各有一处取上一位置输入的插值，缓存 `ln1(x)` 与 `ln2(x)` 即可。
-- DEA：每层缓存已生成位置的键与值；`(B, 4096, 256)` 与 `(B, 4096, 768)` 在 12 层、fp32 下约 200 MB。
+- DEA：每层缓存已生成位置的键与值；`(B, 1024, 256)` 与 `(B, 1024, 768)` 在 12 层、fp32 下约 50 MB。
 - ROSA：`ROSAState.push` 逐步推进在线后缀自动机，每 token 常数均摊代价，不必重扫历史。
 
 `tests/test_incremental.py` 固定了增量路径与整段前向的 logits 一致（误差小于 1e-4）。同批样本共享前缀长度，`generate_batch` 一次推进整批状态。
@@ -104,7 +104,7 @@ WKV-7 的广义 delta 规则里，状态更新含 `-(S·kk)(kk·a)^T` 这一项�
 
 数值上限由 ṽ 的放大倍数决定，其上界是 Λ⁻¹，w 的下界为 exp(-1/√e) ≈ 0.545。块长 48 时通道上界升到 1e13 量级，两项大数相减造成灾难性抵消：实测主干第 2 轮第 479 步损失由 2.94 直接跳到 NaN，此后无法恢复。因此块内累计对数衰减截到下限 −10，把放大倍数限制在 2.2e4，实测最坏衰减（全通道取 0.545、序列 96）下输出与梯度都保持有限，见 `tests/test_wkv7_chunked.py`。截断只降低块内极短记忆通道对约 16 步以前位置的区分度，块间状态传递照常携带长程信息；长序列下块长仍取 48，块数降到块长 16 时的三分之一，省下大量小算子调度开销。
 
-长序列的激活显存由逐块梯度检查点控制：主干每个块在反向时重算前向，512px、4096 码、批 12、序列约 3200 的峰值显存约 20 GB。
+长序列的激活显存由逐块梯度检查点控制：主干每个块在反向时重算前向，512px、1024 码、批 12 的峰值显存约 12 GB。
 
 ## ROSA 的接入
 
@@ -130,7 +130,7 @@ uv run --no-sync anima encode --checkpoint out/vq/best.pt
 uv run --no-sync anima train-ar --config configs/ar.yaml
 
 # 5. 采样，按码网格指定比例
-uv run --no-sync anima sample --checkpoint out/ar/last.pt --vq-checkpoint out/vq/best.pt --prompt "1girl, solo, smile" --grid 64x64 --num 8
+uv run --no-sync anima sample --checkpoint out/ar/last.pt --vq-checkpoint out/vq/best.pt --prompt "1girl, solo, smile" --grid 32x32 --num 8
 ```
 
 `scripts/pipeline.py` 串起后四步，`scripts/run_remote.sh` 在训练机上一次性完成补分片、整理与训练，`scripts/bench_gpu.py` 按比例桶测步时，`scripts/bench_generate.py` 测逐张生成耗时，`scripts/vq_smoke.py` 用 128px 数据做量化器收敛冒烟。
@@ -146,5 +146,5 @@ Danbooru2026（`nyanko-devs/danbooru2026`，MIT，图像版权归原作者）：
 | 阶段 | 目标 | 状态 |
 |---|---|---|
 | 一 | 分词器与自回归管线跑通，128px 可出图 | 已完成 |
-| 二 | 512px 多比例、压缩倍率 8、码本 4096 | 进行中 |
+| 二 | 统一多模态：共享码本（压缩倍率 16、码本 16384）、单一词表、交错序列 | 进行中 |
 | 三 | 以 512 码网格为条件的上采样，输出 720p 与 1080p | 待定 |

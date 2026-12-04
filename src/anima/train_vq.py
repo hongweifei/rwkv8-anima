@@ -38,6 +38,7 @@ def train_vq(config_path: Path, resume: Path | None = None) -> None:
         base_channels=config["base_channels"],
         latent_dim=config["latent_dim"],
         codebook_size=config["codebook_size"],
+        restart_threshold=config.get("restart_threshold", 0.0),
     ).to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=config["lr"], betas=(0.5, 0.9), weight_decay=0.0)
     total_steps = config["epochs"] * len(loader)
@@ -97,6 +98,7 @@ def train_vq(config_path: Path, resume: Path | None = None) -> None:
                 progress.set_postfix(
                     loss=f"{window_loss / config['log_interval']:.4f}",
                     ppl=f"{output['perplexity'].item():.0f}",
+                    codes=f"{torch.unique(output['codes']).numel()}",
                     lr=f"{scheduler.get_last_lr()[0]:.2e}",
                 )
                 window_loss = 0.0
