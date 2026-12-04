@@ -15,7 +15,7 @@ if [ ! -f "$PARQUET" ]; then
     curl -sL --retry 3 --retry-all-errors -C - -o "$PARQUET" "$HF/metadata/posts-snapshot.parquet"
 fi
 
-for shard in 0000 0001 0002; do
+for shard in 0000 0001 0002 0003 0004 0005 0006 0007 0008 0009 0010 0011 0012 0013 0014; do
     archive="data/raw/data-${shard}.tar"
     if [ ! -f "$archive" ]; then
         echo "下载分片 ${shard}"
@@ -27,4 +27,5 @@ for shard in 0000 0001 0002; do
 done
 
 echo "样本总数 $(ls data/dataset/images | wc -l)"
+./.venv/bin/anima vocab --out data/dataset --min-count 20 --max-size 10000
 $PY scripts/pipeline.py --vq-config configs/vq.yaml --ar-config configs/ar.yaml

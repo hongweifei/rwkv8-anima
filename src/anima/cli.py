@@ -6,7 +6,7 @@ from pathlib import Path
 
 import typer
 
-from .data import DEFAULT_RATINGS, load_tag_vocab, prepare_source
+from .data import DEFAULT_RATINGS, build_tag_vocab, load_tag_vocab, prepare_source
 from .encode import encode_dataset as run_encode
 from .sample import sample_images
 from .train_ar import train_ar
@@ -39,6 +39,17 @@ def prepare(
     )
     vocab = load_tag_vocab(out)
     typer.echo(f"新增 {added} 张，标签词表 {len(vocab)} 个，写入 {out}")
+
+
+@app.command()
+def vocab(
+    out: Path = typer.Option(Path("data/dataset"), help="数据集目录"),
+    min_count: int = typer.Option(20, help="标签进词表的最低出现次数"),
+    max_size: int = typer.Option(8000, help="词表最多保留的标签数"),
+) -> None:
+    """按出现频次重建标签词表。"""
+    tags = build_tag_vocab(out, min_count=min_count, max_size=max_size)
+    typer.echo(f"标签词表 {len(tags)} 个，写入 {out / 'tag_vocab.json'}")
 
 
 @app.command("train-vq")

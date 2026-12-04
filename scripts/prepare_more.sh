@@ -18,14 +18,5 @@ for shard in 0003 0004 0005 0006 0007 0008 0009 0010 0011 0012 0013 0014; do
 done
 
 echo "样本总数 $(ls data/dataset/images | wc -l)"
-./.venv/bin/python - <<'PY'
-import json
-from pathlib import Path
-
-from anima.data.dataset import build_tag_vocab
-
-root = Path("data/dataset")
-build_tag_vocab(root)
-print("标签词表", len(json.loads((root / "tag_vocab.json").read_text(encoding="utf-8"))))
-PY
+./.venv/bin/anima vocab --out data/dataset --min-count 20 --max-size 10000
 echo "完成 $(date +%H:%M)"
