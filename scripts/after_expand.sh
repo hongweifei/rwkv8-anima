@@ -17,6 +17,6 @@ echo "重训分词器 $(date +%H:%M)"
 ./.venv/bin/anima train-vq --config configs/vq.yaml 2>&1 | tail -40
 
 echo "重编码全量 $(date +%H:%M)"
-./.venv/bin/anima encode --config configs/vq.yaml --checkpoint out/vq/best.pt --data data/dataset 2>&1 | tail -5
+./.venv/bin/anima encode --checkpoint out/vq/best.pt --data data/dataset 2>&1 | tail -5
 
 echo "完成 $(date +%H:%M)"
