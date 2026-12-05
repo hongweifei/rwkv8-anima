@@ -11,20 +11,20 @@ buckets:
   - [32, 24]
   - [18, 32]
 
-d_model: 768
-n_layer: 12
-n_head: 12
+d_model: 1024
+n_layer: 16
+n_head: 16
 ffn_ratio: 4.0
 chunk: 48
 grad_checkpoint: true
 deepembed: true
 rosa: true
 # 每层并联一个 DeepEmbedAttention 头
-dea_layers: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+dea_layers: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
 
 epochs: 4
-batch_size: 24
-lr: 0.0003
+batch_size: 12
+lr: 0.00025
 weight_decay: 0.01
 warmup_ratio: 0.05
 final_div_factor: 20
