@@ -8,12 +8,9 @@ base_channels: 128
 latent_dim: 256
 codebook_size: 16384
 
-# 码字累积样本数低于 1/码本大小 的死码用当前批的编码器输出重置
+# 码字使用率按指数滑动统计，低于 1/码本大小 的死码用当前批编码输出重置
 restart_threshold: 1.0
-# 码本按指数移动平均更新，累积量随检查点保存
-codebook_ema_decay: 0.99
-# 感知损失权重，补足 L1 抹掉的边缘与纹理；设为 0 则只用 L1
-perceptual_weight: 0.2
+usage_decay: 0.99
 
 # 比例桶以码网格 (高, 宽) 表示，像素尺寸为网格乘以压缩倍率
 buckets:

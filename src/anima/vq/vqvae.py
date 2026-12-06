@@ -58,9 +58,9 @@ class VectorQuantizer(nn.Module):
     码本跟不上导致困惑度塌缩，这里用单位球面把两者幅值固定。
 
     大码本下最近邻搜索按查询分块计算，避免一次生成 (查询数 × 码本大小) 的距离矩阵。
-    码本按指数移动平均更新：每批统计各码字的样本数与归一化向量之和，并入累积量后
-    归一化回球面。梯度回传只走编码器一侧的承诺项。累积样本数低于阈值的码字
-    用当前批的编码器输出重置，防止少量码字吃掉全部流量、困惑度停在个位数。
+    码本按码本损失做梯度更新，承诺项把编码器输出拉向选中的码字。
+    训练时统计每个码字的指数滑动使用率，把低于阈值的死码用当前批的编码器输出重置，
+    防止少量码字吃掉全部流量、困惑度停在个位数。
     """
 
     def __init__(
@@ -69,22 +69,21 @@ class VectorQuantizer(nn.Module):
         dim: int,
         beta: float = 0.25,
         restart_threshold: float = 0.0,
-        ema_decay: float = 0.99,
+        usage_decay: float = 0.99,
         search_chunk: int = 2048,
     ) -> None:
         super().__init__()
         self.beta = beta
         self.restart_threshold = restart_threshold
-        self.ema_decay = ema_decay
+        self.usage_decay = usage_decay
         self.search_chunk = search_chunk
         self.codebook = nn.Embedding(codebook_size, dim)
         nn.init.normal_(self.codebook.weight)
         with torch.no_grad():
             self.codebook.weight.copy_(F.normalize(self.codebook.weight, dim=-1))
-        # 累积量只用于训练中的码本更新，不进入状态字典：推理不需要它，
-        # 续训时从零重新累积，一步之内即可覆盖到当前分布
-        self.register_buffer("ema_count", torch.zeros(codebook_size), persistent=False)
-        self.register_buffer("ema_weight", torch.zeros(codebook_size, dim), persistent=False)
+        # 使用率只用于训练中的死码判定，不进入状态字典：推理不需要它，
+        # 续训时从零重新累积，几十步之内即可覆盖到当前分布
+        self.register_buffer("usage", torch.zeros(codebook_size), persistent=False)
 
     def nearest(self, flat: torch.Tensor) -> torch.Tensor:
         """单位球面上的最近码字索引，flat 形状 (查询数, 维)。"""
@@ -96,32 +95,24 @@ class VectorQuantizer(nn.Module):
         return torch.cat(indices)
 
     @torch.no_grad()
-    def _update_codebook(self, flat: torch.Tensor, indices: torch.Tensor) -> int:
-        """按本批统计更新累积量，重算球面码本，并返回被重置的死码数量。"""
-        size = self.codebook.weight.shape[0]
-        counts = torch.bincount(indices, minlength=size).to(flat.dtype)
-        weight_sum = torch.zeros_like(self.ema_weight)
-        weight_sum.index_add_(0, indices, flat)
-        keep = self.ema_decay
-        self.ema_count.mul_(keep).add_(counts, alpha=1.0 - keep)
-        self.ema_weight.mul_(keep).add_(weight_sum, alpha=1.0 - keep)
-
-        restarted = 0
-        total = self.ema_count.sum()
-        if self.restart_threshold > 0 and float(total) > 0:
-            dead = self.ema_count / total < self.restart_threshold / size
-            restarted = int(dead.sum())
-            if restarted > 0:
-                picked = flat[torch.randint(flat.shape[0], (restarted,), device=flat.device)]
-                self.ema_count[dead] = 1.0
-                self.ema_weight[dead] = picked
-
-        live = self.ema_count > 0
-        # 累积均值偏离单位球面，归一化回球面再写回；直接写底层数据，不干预计算图
-        self.codebook.weight.data[live] = F.normalize(
-            self.ema_weight[live] / self.ema_count[live].unsqueeze(1), dim=-1
+    def _track_usage(self, counts: torch.Tensor) -> None:
+        """按本批分布更新码字使用率。"""
+        self.usage.mul_(self.usage_decay).add_(
+            (1.0 - self.usage_decay) * counts / counts.sum().clamp(min=1)
         )
-        return restarted
+
+    @torch.no_grad()
+    def _restart_dead_codes(self, flat: torch.Tensor) -> int:
+        """把使用率低于 1/码本大小 的码字重置为当前批的编码器输出。"""
+        size = self.codebook.weight.shape[0]
+        dead = self.usage < self.restart_threshold / size
+        if not bool(dead.any()):
+            return 0
+        picked = flat[torch.randint(flat.shape[0], (int(dead.sum()),), device=flat.device)]
+        # 直接写底层数据，避免在反向前的工作里改动参与计算图的参数
+        self.codebook.weight.data[dead] = picked
+        self.usage[dead] = 0.0
+        return int(dead.sum())
 
     def forward(
         self, z: torch.Tensor
@@ -131,21 +122,24 @@ class VectorQuantizer(nn.Module):
         z = z.float()
         flat = F.normalize(z.permute(0, 2, 3, 1).reshape(-1, channels), dim=-1)
         indices = self.nearest(flat)
-        if self.training:
-            self._update_codebook(flat, indices)
         weight = F.normalize(self.codebook.weight, dim=-1)
         quantized = weight[indices]
 
-        # 码本由移动平均维护，梯度只经承诺项回到编码器
+        codebook_loss = F.mse_loss(quantized, flat.detach())
         commit_loss = F.mse_loss(flat, quantized.detach())
         straight_through = flat + (quantized - flat).detach()
 
-        usage = torch.bincount(indices, minlength=weight.shape[0]).float()
-        probs = usage / usage.sum().clamp(min=1)
+        histogram = torch.bincount(indices, minlength=weight.shape[0]).float()
+        probs = histogram / histogram.sum().clamp(min=1)
         perplexity = torch.exp(-torch.where(probs > 0, probs * torch.log(probs.clamp(min=1e-10)), probs).sum())
 
+        if self.training:
+            self._track_usage(histogram)
+            if self.restart_threshold > 0:
+                self._restart_dead_codes(flat)
+
         z_q = straight_through.view(batch, height, width, channels).permute(0, 3, 1, 2)
-        return z_q, indices.view(batch, height, width), self.beta * commit_loss, perplexity
+        return z_q, indices.view(batch, height, width), codebook_loss + self.beta * commit_loss, perplexity
 
     def lookup(self, indices: torch.Tensor) -> torch.Tensor:
         quantized = F.normalize(self.codebook(indices), dim=-1)
@@ -166,7 +160,7 @@ class VQVAE(nn.Module):
         latent_dim: int = 256,
         codebook_size: int = 1024,
         restart_threshold: float = 0.0,
-        ema_decay: float = 0.99,
+        usage_decay: float = 0.99,
     ) -> None:
         super().__init__()
         steps = int(math.log2(downsample))
@@ -202,7 +196,7 @@ class VQVAE(nn.Module):
         self.decoder = nn.Sequential(*decoder)
 
         self.quantizer = VectorQuantizer(
-            codebook_size, latent_dim, restart_threshold=restart_threshold, ema_decay=ema_decay
+            codebook_size, latent_dim, restart_threshold=restart_threshold, usage_decay=usage_decay
         )
 
     def encode(self, images: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:

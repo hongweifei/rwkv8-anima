@@ -33,7 +33,7 @@ def encode_dataset(
         base_channels=config["base_channels"],
         latent_dim=config["latent_dim"],
         codebook_size=config["codebook_size"],
-        ema_decay=config.get("codebook_ema_decay", 0.99),
+        usage_decay=config.get("usage_decay", 0.99),
     )
     model.load_state_dict(state["model"])
     model.to(device).eval()

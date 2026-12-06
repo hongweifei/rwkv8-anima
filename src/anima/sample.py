@@ -33,7 +33,7 @@ def load_vq(checkpoint: Path, device: torch.device) -> VQVAE:
         base_channels=config["base_channels"],
         latent_dim=config["latent_dim"],
         codebook_size=config["codebook_size"],
-        ema_decay=config.get("codebook_ema_decay", 0.99),
+        usage_decay=config.get("usage_decay", 0.99),
     )
     model.load_state_dict(state["model"])
     return model.to(device).eval()
