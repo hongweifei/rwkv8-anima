@@ -1,4 +1,4 @@
-"""第一阶段：训练矢量量化分词器。"""
+"""第一阶段：训练残差向量量化自编码器。"""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from .data import AnimeImageDataset, BucketBatchSampler, make_buckets
 from .data.buckets import DEFAULT_BUCKETS
 from .device import autocast_dtype, describe_device, maybe_autocast, resolve_device
 from .visual import save_image_grid
-from .vq import VQVAE
+from .vq import RVQVAE, load_weights
 
 
 def train_vq(config_path: Path, resume: Path | None = None) -> None:
@@ -33,11 +33,13 @@ def train_vq(config_path: Path, resume: Path | None = None) -> None:
         num_workers=config["num_workers"],
         pin_memory=device.type == "cuda",
     )
-    model = VQVAE(
+    model = RVQVAE(
         downsample=config["downsample"],
         base_channels=config["base_channels"],
         latent_dim=config["latent_dim"],
         codebook_size=config["codebook_size"],
+        n_stages=config.get("n_stages", 1),
+        beta=config.get("beta", 0.25),
         restart_threshold=config.get("restart_threshold", 0.0),
         usage_decay=config.get("usage_decay", 0.99),
     ).to(device)
@@ -51,7 +53,7 @@ def train_vq(config_path: Path, resume: Path | None = None) -> None:
     best_loss = float("inf")
     if resume is not None:
         state = torch.load(resume, map_location=device, weights_only=False)
-        model.load_state_dict(state["model"])
+        load_weights(model, state["model"])
         optimizer.load_state_dict(state["optimizer"])
         scheduler.load_state_dict(state["scheduler"])
         start_epoch = state["epoch"] + 1
@@ -105,7 +107,7 @@ def train_vq(config_path: Path, resume: Path | None = None) -> None:
                 postfix = {
                     "loss": f"{window_loss / config['log_interval']:.4f}",
                     "l1": f"{window_recon / config['log_interval']:.4f}",
-                    "ppl": f"{output['perplexity'].item():.0f}",
+                    "ppl": "/".join(f"{value:.0f}" for value in output["perplexity"].tolist()),
                     "codes": f"{torch.unique(output['codes']).numel()}",
                     "lr": f"{scheduler.get_last_lr()[0]:.2e}",
                 }

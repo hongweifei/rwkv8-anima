@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 import numpy as np
+import pytest
 from PIL import Image
 
 from anima.data import (
@@ -59,32 +60,40 @@ def test_bucket_sampler_groups_sizes(tmp_path: Path) -> None:
         assert len(shapes) == 1
 
 
+def _write_codes(root: Path, lengths: np.ndarray, n_stages: int) -> None:
+    offsets = np.zeros(len(lengths) + 1, dtype=np.int64)
+    np.cumsum(lengths, out=offsets[1:])
+    total = int(offsets[-1])
+    codes = np.stack(
+        [np.arange(total, dtype=np.uint16) + stage * total for stage in range(n_stages)][:n_stages]
+    )
+    grids = np.array([[8, 8], [8, 6], [6, 8], [8, 4]], dtype=np.int16)
+    np.savez(root / "codes.npz", codes=codes, offsets=offsets, grids=grids)
+
+
 def test_code_dataset_variable_length(tmp_path: Path) -> None:
     sizes = [(256, 256), (180, 256), (256, 180), (120, 256)]
     _make_dataset(tmp_path, sizes)
-    layout = TokenLayout(n_image=64, n_tag=10, n_grid=4)
     lengths = np.array([64, 48, 48, 32], dtype=np.int64)
-    offsets = np.zeros(len(lengths) + 1, dtype=np.int64)
-    np.cumsum(lengths, out=offsets[1:])
-    codes = np.concatenate([np.arange(length, dtype=np.uint16) for length in lengths])
-    grids = np.array([[8, 8], [8, 6], [6, 8], [8, 4]], dtype=np.int16)
-    np.savez(tmp_path / "codes.npz", codes=codes, offsets=offsets, grids=grids)
+    _write_codes(tmp_path, lengths, n_stages=1)
 
+    layout = TokenLayout(n_image=64, n_tag=10, n_grid=4, n_stage=1)
     vocab = ["1girl", "smile"]
     dataset = CodeDataset(tmp_path, layout, vocab, max_tags=4)
-    assert dataset.sequence_length(0) == 1 + 4 + 1 + 2 + 64 + 2
-    assert dataset.sequence_length(3) == 1 + 4 + 1 + 2 + 32 + 2
+    assert dataset.sequence_length(0) == 1 + 4 + 1 + 2 + (64 + 1) + 2
+    assert dataset.sequence_length(3) == 1 + 4 + 1 + 2 + (32 + 1) + 2
 
     sample = dataset[0]
     assert sample["input_ids"].shape == (dataset.sequence_length(0) - 1,)
     assert sample["targets"].max() < layout.vocab_size
-    assert int(sample["loss_mask"].sum()) == 66
-    # 序列结构为 [BOS, 标签…, SEP, IMG_START, GRID, 码…, IMG_END, EOS]
+    assert int(sample["loss_mask"].sum()) == 64 + 1 + 2
+    # 序列结构为 [BOS, 标签…, SEP, IMG_START, GRID, LEVEL1, 码…, IMG_END, EOS]
     tokens = sample["input_ids"]
     assert int(tokens[0]) == layout.bos
     assert int(tokens[5]) == layout.sep
     assert int(tokens[6]) == layout.img_start
     assert int(tokens[7]) == layout.grid_id(dataset.grid_index[(8, 8)])
+    assert int(tokens[8]) == layout.level_id(0)
     assert int(sample["targets"][-2]) == layout.img_end
     assert int(sample["targets"][-1]) == layout.eos
 
@@ -92,6 +101,37 @@ def test_code_dataset_variable_length(tmp_path: Path) -> None:
     for batch in sampler:
         stacked = collate([dataset[index] for index in batch])
         assert stacked["input_ids"].shape[1] == dataset.sequence_length(batch[0]) - 1
+
+
+def test_code_dataset_three_stages(tmp_path: Path) -> None:
+    sizes = [(256, 256), (180, 256), (256, 180), (120, 256)]
+    _make_dataset(tmp_path, sizes)
+    lengths = np.array([64, 48, 48, 32], dtype=np.int64)
+    _write_codes(tmp_path, lengths, n_stages=3)
+
+    layout = TokenLayout(n_image=64, n_tag=10, n_grid=4, n_stage=3)
+    dataset = CodeDataset(tmp_path, layout, ["1girl", "smile"], max_tags=4)
+    assert dataset.sequence_length(0) == 1 + 4 + 1 + 2 + 3 * (64 + 1) + 2
+
+    sample = dataset[0]
+    tokens = sample["input_ids"]
+    # 残差按层排列：每级之前一个级标记，级与级之间不交错
+    for stage in range(3):
+        cursor = 8 + stage * (64 + 1)
+        assert int(tokens[cursor]) == layout.level_id(stage)
+        assert tokens[cursor + 1 : cursor + 65].tolist() == list(range(stage * 192, stage * 192 + 64))
+    assert int(sample["loss_mask"].sum()) == 3 * (64 + 1) + 2
+    assert dataset.sequence_length(1) == 1 + 4 + 1 + 2 + 3 * (48 + 1) + 2
+
+
+def test_code_dataset_rejects_stage_mismatch(tmp_path: Path) -> None:
+    sizes = [(256, 256), (180, 256), (256, 180), (120, 256)]
+    _make_dataset(tmp_path, sizes)
+    _write_codes(tmp_path, np.array([64, 48, 48, 32], dtype=np.int64), n_stages=1)
+
+    layout = TokenLayout(n_image=64, n_tag=10, n_grid=4, n_stage=3)
+    with pytest.raises(ValueError, match="级"):
+        CodeDataset(tmp_path, layout, ["1girl", "smile"], max_tags=4)
 
 
 def test_bucket_sampler_covers_all_samples(tmp_path: Path) -> None:

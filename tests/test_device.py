@@ -15,7 +15,7 @@ from anima.device import (
 )
 from anima.rwkv8 import AnimaConfig, AnimaLM
 from anima.tokens import TokenLayout
-from anima.vq import VQVAE
+from anima.vq import RVQVAE
 
 
 def test_cpu_device_reports_and_synchronizes() -> None:
@@ -57,14 +57,14 @@ def test_scaler_disabled_on_cpu() -> None:
 
 def test_vq_trains_on_cpu() -> None:
     device = torch.device("cpu")
-    model = VQVAE(downsample=8, base_channels=8, latent_dim=16, codebook_size=32)
+    model = RVQVAE(downsample=8, base_channels=8, latent_dim=16, codebook_size=32)
     optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3)
     images = torch.randn(2, 3, 32, 40)
     with maybe_autocast(device, True):
         output = model(images)
     output["loss"].backward()
     optimizer.step()
-    assert output["codes"].shape == (2, 4, 5)
+    assert output["codes"].shape == (1, 2, 4, 5)
 
 
 def test_language_model_trains_and_generates_on_cpu() -> None:

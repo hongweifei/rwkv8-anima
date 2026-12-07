@@ -54,16 +54,16 @@ def vocab(
 
 @app.command("train-vq")
 def train_vq_command(
-    config: Path = typer.Option(..., exists=True, help="分词器训练配置"),
+    config: Path = typer.Option(..., exists=True, help="量化器训练配置"),
     resume: Path | None = typer.Option(None, exists=True, help="断点续训"),
 ) -> None:
-    """训练矢量量化分词器。"""
+    """训练残差向量量化自编码器。"""
     train_vq(config, resume)
 
 
 @app.command()
 def encode(
-    checkpoint: Path = typer.Option(..., exists=True, help="分词器权重"),
+    checkpoint: Path = typer.Option(..., exists=True, help="量化器权重"),
     data: Path = typer.Option(Path("data/dataset"), help="数据集目录"),
 ) -> None:
     """全量编码为 codes.npz。"""
@@ -84,7 +84,7 @@ def train_ar_command(
 @app.command()
 def sample(
     checkpoint: Path = typer.Option(..., exists=True, help="自回归权重"),
-    vq_checkpoint: Path = typer.Option(..., exists=True, help="分词器权重"),
+    vq_checkpoint: Path = typer.Option(..., exists=True, help="量化器权重"),
     prompt: str = typer.Option("1girl, solo, smile", help="逗号分隔的标签"),
     num: int = typer.Option(8, help="生成张数"),
     temperature: float = typer.Option(1.0, help="采样温度"),
@@ -92,6 +92,7 @@ def sample(
     seed: int = typer.Option(0, help="随机种子"),
     output: Path = typer.Option(Path("out/sample.png"), help="输出图片"),
     grid: str = typer.Option("32x32", help="生成码网格，格式 高x宽"),
+    stages: int | None = typer.Option(None, min=1, help="使用的残差级数，默认全部"),
 ) -> None:
     """按标签生成图像。"""
     height, _, width = grid.partition("x")
@@ -105,6 +106,7 @@ def sample(
         seed,
         output,
         (int(height), int(width)),
+        stages,
     )
 
 

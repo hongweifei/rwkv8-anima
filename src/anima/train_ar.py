@@ -52,7 +52,12 @@ def train_ar(
     out_dir.mkdir(parents=True, exist_ok=True)
 
     vocab = load_tag_vocab(data_root)
-    layout = TokenLayout(n_image=config["codebook_size"], n_tag=len(vocab), n_grid=len(config["buckets"]))
+    layout = TokenLayout(
+        n_image=config["codebook_size"],
+        n_tag=len(vocab),
+        n_grid=len(config["buckets"]),
+        n_stage=config.get("n_stages", 1),
+    )
     dataset = CodeDataset(
         data_root, layout, vocab, max_tags=config["max_tags"], rosa=config.get("rosa", False)
     )
@@ -222,6 +227,7 @@ def train_ar(
             "vocab": vocab,
             "codebook_size": config["codebook_size"],
             "max_tags": config["max_tags"],
+            "n_stages": layout.n_stage,
             "buckets": [list(grid) for grid in sorted(set(dataset.assignments))],
             "grids": [list(grid) for grid in dataset.grids_order],
             "val_indices": val_indices,

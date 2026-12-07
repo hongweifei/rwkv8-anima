@@ -1,4 +1,4 @@
-"""按顺序执行：分词器训练 → 离散码编码 → 自回归主干训练 → 采样。
+"""按顺序执行：量化器训练 → 离散码编码 → 自回归主干训练 → 采样。
 
 断点存在时自动续训；任一步非零退出即中止，不带着坏权重继续。
 用法：python scripts/pipeline.py --vq-config configs/vq.yaml --ar-config configs/ar.yaml
@@ -52,7 +52,7 @@ def main() -> None:
     parser.add_argument("--prompt", default="1girl, solo, smile")
     parser.add_argument("--grid", default="32x32", help="采样码网格，格式 高x宽")
     parser.add_argument("--num", type=int, default=12)
-    parser.add_argument("--skip-vq", action="store_true", help="复用已有分词器，直接从编码开始")
+    parser.add_argument("--skip-vq", action="store_true", help="复用已有量化器，直接从编码开始")
     options = parser.parse_args()
 
     OUT.mkdir(parents=True, exist_ok=True)
@@ -61,12 +61,12 @@ def main() -> None:
 
     if not options.skip_vq:
         run(
-            "训练分词器",
+            "训练量化器",
             ["train-vq", "--config", str(options.vq_config), *maybe_resume("vq", "last.pt")],
             "vq-train.log",
         )
     if not vq_best.exists():
-        raise SystemExit(f"缺少分词器权重 {vq_best}")
+        raise SystemExit(f"缺少量化器权重 {vq_best}")
 
     run(
         "编码为离散码",

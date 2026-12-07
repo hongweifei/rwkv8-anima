@@ -12,7 +12,7 @@ from torch.utils.data import DataLoader
 
 from anima.data import AnimeImageDataset, BucketBatchSampler, make_buckets
 from anima.device import describe_device, maybe_autocast, resolve_device
-from anima.vq import VQVAE
+from anima.vq import RVQVAE
 
 
 def main() -> None:
@@ -30,7 +30,7 @@ def main() -> None:
     sampler = BucketBatchSampler(dataset.assignments, options.batch, shuffle=True, drop_last=True)
     loader = DataLoader(dataset, batch_sampler=sampler, num_workers=8)
 
-    model = VQVAE(downsample=8, base_channels=128, latent_dim=256, codebook_size=4096).to(device)
+    model = RVQVAE(downsample=8, base_channels=128, latent_dim=256, codebook_size=4096).to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=options.lr, betas=(0.5, 0.9), weight_decay=0.0)
 
     step = 0

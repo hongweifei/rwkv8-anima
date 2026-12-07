@@ -1,4 +1,4 @@
-"""用 CPU 检查分词器在四个比例桶上的重建质量，不占用训练显卡。
+"""用 CPU 检查量化器在四个比例桶上的重建质量，不占用训练显卡。
 
 每桶取若干张图，排成上排原图、下排重建，并打印该桶的重建损失。
 """
@@ -13,7 +13,7 @@ from PIL import Image
 
 from anima.data import AnimeImageDataset
 from anima.data.buckets import make_buckets
-from anima.vq import VQVAE
+from anima.vq import RVQVAE
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--checkpoint", default="out/vq-15w/best-clean.pt")
@@ -25,7 +25,7 @@ torch.set_num_threads(args.threads)
 
 state = torch.load(args.checkpoint, map_location="cpu", weights_only=False)
 config = state["config"]
-model = VQVAE(
+model = RVQVAE(
     downsample=config["downsample"],
     base_channels=config["base_channels"],
     latent_dim=config["latent_dim"],

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 import torch
 
 from anima.rwkv8 import AnimaConfig, AnimaLM
@@ -24,8 +25,19 @@ def test_layout_ids() -> None:
     assert layout.img_end == 21
     assert layout.grid_id(0) == 22
     assert layout.grid_id(3) == 25
-    assert layout.tag_id(0) == 26
-    assert layout.vocab_size == 34
+    assert layout.level_id(0) == 26
+    assert layout.level_id(2) == 28
+    assert layout.tag_id(0) == 29
+    assert layout.vocab_size == 37
+
+
+def test_layout_single_stage() -> None:
+    layout = TokenLayout(n_image=16, n_tag=8, n_stage=1)
+    assert layout.level_id(0) == 26
+    assert layout.tag_id(0) == 27
+    assert layout.vocab_size == 35
+    with pytest.raises(IndexError):
+        layout.level_id(1)
 
 
 def test_forward_and_loss() -> None:

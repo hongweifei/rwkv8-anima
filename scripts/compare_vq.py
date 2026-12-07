@@ -1,4 +1,4 @@
-"""对比新旧分词器的重建质量：同一批 32×32 桶图像，输出并排图与客观指标。"""
+"""对比新旧量化器的重建质量：同一批 32×32 桶图像，输出并排图与客观指标。"""
 
 from pathlib import Path
 
@@ -10,7 +10,7 @@ from PIL import Image
 from anima.data import AnimeImageDataset
 from anima.data.buckets import make_buckets
 from anima.device import resolve_device
-from anima.vq import VQVAE
+from anima.vq import RVQVAE
 
 COUNT = 4
 device = resolve_device()
@@ -22,10 +22,10 @@ images = torch.stack([dataset[index] for index in picked]).to(device)
 print(f"取 {len(picked)} 张 32×32 图，索引 {picked}", flush=True)
 
 
-def load(path: str) -> VQVAE:
+def load(path: str) -> RVQVAE:
     state = torch.load(path, map_location="cpu", weights_only=False)
     config = state["config"]
-    model = VQVAE(
+    model = RVQVAE(
         downsample=config["downsample"],
         base_channels=config["base_channels"],
         latent_dim=config["latent_dim"],

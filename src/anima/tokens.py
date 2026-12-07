@@ -10,13 +10,22 @@
     n_image + 4                 IMG_START，图像段开始
     n_image + 5                 IMG_END，图像段结束
     n_image + 6 …               GRID，码网格尺寸标记，每种比例桶一个
-    ................................................ 之后是 TAG，标签词表
+    …                           LEVEL，残差级标记，每级一个
+    …                           TAG，标签词表
+
+图像段按残差级分层排布，三级残差的序列形态::
+
+    T2I  [BOS, 标签…, SEP, IMG_START, GRID,
+          LEVEL1, 一级码…, LEVEL2, 二级码…, LEVEL3, 三级码…, IMG_END, EOS]
+
+一级码解出结构与主色，二级补轮廓与中等尺度纹理，三级补高频细节。按层排列而非按位置
+排列，生成时可以在任意一级截断，用前 k 级解码出对应的保真度。
 
 四种任务的序列形态::
 
     T2T  [BOS, 文本…, SEP, 文本…, EOS]
-    T2I  [BOS, 文本…, SEP, IMG_START, GRID, 码…, IMG_END, EOS]
-    I2T  [BOS, IMG_START, GRID, 码…, IMG_END, SEP, 文本…, EOS]
+    T2I  [BOS, 文本…, SEP, IMG_START, GRID, LEVEL1, 码…, LEVEL2, 码…, LEVEL3, 码…, IMG_END, EOS]
+    I2T  [BOS, IMG_START, GRID, LEVEL1, 码…, LEVEL2, 码…, LEVEL3, 码…, IMG_END, SEP, 文本…, EOS]
     I2I  [BOS, IMG_START, GRID, 码…, IMG_END, SEP, 文本…, SEP, IMG_START, GRID, 码…, IMG_END, EOS]
 
 模态不靠专属嵌入区分，只靠 IMG_START 与 IMG_END 划定图像段的边界，这是交错序列
@@ -33,6 +42,7 @@ class TokenLayout:
     n_image: int
     n_tag: int = 0
     n_grid: int = 4
+    n_stage: int = 3
 
     @property
     def bos(self) -> int:
@@ -60,13 +70,18 @@ class TokenLayout:
 
     @property
     def n_special(self) -> int:
-        """码字之后的固定标记数量，即 BOS 到 GRID 的占用。"""
-        return 6 + self.n_grid
+        """码字之后的固定标记数量，即 BOS 到 LEVEL 的占用。"""
+        return 6 + self.n_grid + self.n_stage
 
     def grid_id(self, index: int) -> int:
         if not 0 <= index < self.n_grid:
             raise IndexError(f"网格标记下标 {index} 超出范围 0…{self.n_grid - 1}")
         return self.n_image + 6 + index
+
+    def level_id(self, index: int) -> int:
+        if not 0 <= index < self.n_stage:
+            raise IndexError(f"残差级下标 {index} 超出范围 0…{self.n_stage - 1}")
+        return self.n_image + 6 + self.n_grid + index
 
     def tag_id(self, index: int) -> int:
         return self.n_image + self.n_special + index

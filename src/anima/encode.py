@@ -15,7 +15,7 @@ from tqdm import tqdm
 from .data import AnimeImageDataset
 from .data.buckets import DEFAULT_BUCKETS, make_buckets
 from .device import resolve_device
-from .vq import VQVAE
+from .vq import RVQVAE, load_weights
 
 
 def encode_dataset(
@@ -28,14 +28,15 @@ def encode_dataset(
     state = torch.load(vq_checkpoint, map_location="cpu", weights_only=False)
     config = state["config"]
     buckets = make_buckets(config.get("buckets", DEFAULT_BUCKETS), config["downsample"])
-    model = VQVAE(
+    model = RVQVAE(
         downsample=config["downsample"],
         base_channels=config["base_channels"],
         latent_dim=config["latent_dim"],
         codebook_size=config["codebook_size"],
+        n_stages=config.get("n_stages", 1),
         usage_decay=config.get("usage_decay", 0.99),
     )
-    model.load_state_dict(state["model"])
+    load_weights(model, state["model"])
     model.to(device).eval()
 
     dataset = AnimeImageDataset(data_root, buckets)
@@ -54,19 +55,23 @@ def encode_dataset(
             position = 0
             for images in loader:
                 _, codes, _, _ = model.encode(images.to(device))
-                flat = codes.flatten(1).to(torch.int64).cpu().numpy().astype(np.uint16)
-                for row, value in enumerate(flat):
+                # 形状 (级数, 批, 高, 宽)，每张按级各存一段连续码
+                flat = codes.flatten(2).to(torch.int64).cpu().numpy().astype(np.uint16)
+                for row in range(flat.shape[1]):
                     target = indices[position + row]
-                    per_image[target] = value
+                    per_image[target] = flat[:, row]
                     grids[target] = grid
-                position += len(flat)
+                position += flat.shape[1]
 
-    lengths = np.array([len(value) for value in per_image], dtype=np.int64)
+    missing = sum(value is None for value in per_image)
+    if missing:
+        raise RuntimeError(f"{missing} 张图像未编码，码缓存会与标签错位")
+    lengths = np.array([value.shape[1] for value in per_image], dtype=np.int64)
     offsets = np.zeros(len(dataset) + 1, dtype=np.int64)
     np.cumsum(lengths, out=offsets[1:])
-    codes = np.concatenate([value for value in per_image if value is not None])
+    codes = np.concatenate(per_image, axis=1)
 
     path = Path(data_root) / "codes.npz"
     np.savez(path, codes=codes, offsets=offsets, grids=grids)
-    print(f"码本缓存 {len(codes)} 个码，{len(dataset)} 张，已写入 {path}")
+    print(f"码本缓存 {codes.shape[0]} 级 × {codes.shape[1]} 个码，{len(dataset)} 张，已写入 {path}")
     return path

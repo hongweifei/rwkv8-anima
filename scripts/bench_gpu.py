@@ -17,7 +17,7 @@ from anima.device import describe_device, maybe_autocast, resolve_device, synchr
 from anima.rwkv8 import AnimaConfig, AnimaLM
 from anima.rwkv8.rosa import rosa_batch
 from anima.tokens import TokenLayout
-from anima.vq import VQVAE
+from anima.vq import RVQVAE
 
 
 def time_step(action, device: torch.device, warmup: int = 1, iters: int = 3) -> float:
@@ -42,7 +42,7 @@ def sample_count(data_root: Path) -> int:
 def bench_vq(path: Path, data_root: Path, device: torch.device) -> None:
     config = load_config(path)
     buckets = make_buckets(config.get("buckets", DEFAULT_BUCKETS), config["downsample"])
-    model = VQVAE(
+    model = RVQVAE(
         downsample=config["downsample"],
         base_channels=config["base_channels"],
         latent_dim=config["latent_dim"],
@@ -64,7 +64,7 @@ def bench_vq(path: Path, data_root: Path, device: torch.device) -> None:
         step_ms = time_step(action, device)
         per_epoch = step_ms / 1000 * (total // batch) if total else 0.0
         print(
-            f"分词器 {bucket.width}×{bucket.height} 每步 {step_ms:.0f} ms，"
+            f"量化器 {bucket.width}×{bucket.height} 每步 {step_ms:.0f} ms，"
             f"{batch / (step_ms / 1000):.1f} 张/秒，全量一轮约 {per_epoch:.0f} 秒"
         )
 

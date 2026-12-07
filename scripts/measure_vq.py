@@ -1,4 +1,4 @@
-"""测量分词器在旧新分片上的重建损失，判断旧码本能否直接用于扩充后的数据。"""
+"""测量量化器在旧新分片上的重建损失，判断旧码本能否直接用于扩充后的数据。"""
 
 from pathlib import Path
 
@@ -8,12 +8,12 @@ import torch.nn.functional as F
 from anima.data import AnimeImageDataset
 from anima.data.buckets import make_buckets
 from anima.device import resolve_device
-from anima.vq import VQVAE
+from anima.vq import RVQVAE
 
 device = resolve_device()
 state = torch.load("out/vq-15w/best-clean.pt", map_location="cpu", weights_only=False)
 config = state["config"]
-model = VQVAE(
+model = RVQVAE(
     downsample=config["downsample"],
     base_channels=config["base_channels"],
     latent_dim=config["latent_dim"],
@@ -22,7 +22,7 @@ model = VQVAE(
 )
 model.load_state_dict(state["model"])
 model.to(device).eval()
-print(f"分词器 压缩 {config['downsample']} 码本 {config['codebook_size']} 通道 {config['base_channels']} 潜维 {config['latent_dim']}")
+print(f"量化器 压缩 {config['downsample']} 码本 {config['codebook_size']} 通道 {config['base_channels']} 潜维 {config['latent_dim']}")
 
 buckets = make_buckets([[32, 32], [24, 32], [32, 24], [18, 32]], config["downsample"])
 dataset = AnimeImageDataset(Path("data/dataset"), buckets)

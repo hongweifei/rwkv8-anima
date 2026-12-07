@@ -1,0 +1,28 @@
+data: data/dataset
+output: out/vq-256-3s
+device: auto
+
+downsample: 8
+base_channels: 160
+latent_dim: 384
+codebook_size: 16384
+# 三级残差量化：每级各持一张码本，逐级编码上一级的残差
+n_stages: 3
+# 承诺项权重，把编码器输出拉向选中的码字
+beta: 0.05
+restart_threshold: 1.0
+usage_decay: 0.99
+
+# 与主干一致的比例桶，个数决定词表里的网格标记数
+buckets:
+  - [32, 32]
+  - [24, 32]
+  - [32, 24]
+  - [18, 32]
+
+epochs: 10
+batch_size: 24
+lr: 0.00015
+num_workers: 16
+bf16: true
+log_interval: 20
