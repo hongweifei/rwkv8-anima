@@ -30,7 +30,7 @@ def load(path: str) -> VQVAE:
         base_channels=config["base_channels"],
         latent_dim=config["latent_dim"],
         codebook_size=config["codebook_size"],
-        ema_decay=config.get("codebook_ema_decay", 0.99),
+        usage_decay=config.get("usage_decay", 0.99),
     )
     model.load_state_dict(state["model"])
     print(f"{path}: 压缩 {config['downsample']}，码本 {config['codebook_size']}", flush=True)
