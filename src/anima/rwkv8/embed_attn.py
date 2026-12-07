@@ -1,12 +1,16 @@
-"""DeepEmbedAttention（DEA）：带 KV 缓存的单头注意力。
+"""嵌入调制注意力：带 KV 缓存的单头注意力，键值经低秩投影与按 token 索引的嵌入重建。
 
-结构按 RWKV-8 系列公开定义实现：
+结构沿用 RWKV-8 DeepEmbedAttention 的公开定义：
 
     q     = ln_q(W_q x)                              D → 256
     k_low = W_k x                                    D → 32
     k     = ln_k(k_up(k_low) * k_emb(idx))           32 → 256，再乘按 token 索引的嵌入
     v_low = W_v x                                    D → 32
     v     = ln_v(tanh(v_up(v_low)) * v_emb(idx))     32 → D，再乘按 token 索引的嵌入
+
+与公开定义的差别是 token 调制表可由主干跨层共享，参照 MiniMax MSA2 让各层共用一份
+键值记录的思路：16 层各持一张表会把 507M 参数花在重复的查表结构上，共享后只留一份。
+名字因此不沿用 DeepEmbedAttention。
 
 32 维低秩投影省的是投影矩阵的参数，不省缓存。
 
@@ -31,7 +35,7 @@ LN_EPS = 1e-5
 
 
 @dataclass
-class DEACache:
+class EmbedAttnCache:
     """逐层注意力缓存的定长缓冲，长度由生成时的序列上界决定。"""
 
     k: torch.Tensor
@@ -39,10 +43,18 @@ class DEACache:
     length: int = 0
 
 
-class DeepEmbedAttention(nn.Module):
-    """单头 DEA，键值经 32 维低秩投影与 token 嵌入重建。"""
+class EmbedAttention(nn.Module):
+    """单头 embed_attn，键值经 32 维低秩投影与 token 嵌入重建。"""
 
-    def __init__(self, d_model: int, vocab_size: int, head_dim: int = 256, kv_dim: int = 32) -> None:
+    def __init__(
+        self,
+        d_model: int,
+        vocab_size: int,
+        head_dim: int = 256,
+        kv_dim: int = 32,
+        k_emb: nn.Embedding | None = None,
+        v_emb: nn.Embedding | None = None,
+    ) -> None:
         super().__init__()
         self.d_model = d_model
         self.head_dim = head_dim
@@ -59,11 +71,18 @@ class DeepEmbedAttention(nn.Module):
         self.ln_k = nn.LayerNorm(head_dim, eps=LN_EPS)
         self.ln_v = nn.LayerNorm(d_model, eps=LN_EPS)
 
-        # 按 token 索引的调制向量，按 1 初始化，使接入时等价于低秩注意力的起点
-        self.k_emb = nn.Embedding(vocab_size, head_dim)
-        self.v_emb = nn.Embedding(vocab_size, d_model)
-        nn.init.ones_(self.k_emb.weight)
-        nn.init.ones_(self.v_emb.weight)
+        # 按 token 索引的调制向量，按 1 初始化，使接入时等价于低秩注意力的起点。
+        # 传入外部表时由主干持有并注册，这里用实例字典引用，避免每层重复注册同一份参数
+        if k_emb is None:
+            self.k_emb = nn.Embedding(vocab_size, head_dim)
+            nn.init.ones_(self.k_emb.weight)
+        else:
+            object.__setattr__(self, "k_emb", k_emb)
+        if v_emb is None:
+            self.v_emb = nn.Embedding(vocab_size, d_model)
+            nn.init.ones_(self.v_emb.weight)
+        else:
+            object.__setattr__(self, "v_emb", v_emb)
 
     def project(self, x: torch.Tensor, tokens: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         """返回 (q, k, v, (k_low, v_low))，后两项即需要缓存的部分。"""
@@ -86,13 +105,13 @@ class DeepEmbedAttention(nn.Module):
         )
         return self.out(attended.squeeze(1))
 
-    def init_cache(self, batch: int, length: int, device, dtype) -> DEACache:
-        return DEACache(
+    def init_cache(self, batch: int, length: int, device, dtype) -> EmbedAttnCache:
+        return EmbedAttnCache(
             k=torch.zeros(batch, length, self.head_dim, device=device, dtype=dtype),
             v=torch.zeros(batch, length, self.d_model, device=device, dtype=dtype),
         )
 
-    def step(self, x: torch.Tensor, tokens: torch.Tensor, cache: DEACache) -> torch.Tensor:
+    def step(self, x: torch.Tensor, tokens: torch.Tensor, cache: EmbedAttnCache) -> torch.Tensor:
         """单 token 前向，查询当前步并追加到缓存。
 
         x 形状 (B, 1, D)，tokens 形状 (B, 1)，返回 (B, 1, D)。

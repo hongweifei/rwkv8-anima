@@ -19,7 +19,7 @@ def _model() -> AnimaLM:
         ffn_ratio=2.0,
         deepembed=True,
         rosa=True,
-        dea_layers=(0, 1),
+        embed_attn_layers=(0, 1),
         chunk=8,
         grad_checkpoint=False,
     )

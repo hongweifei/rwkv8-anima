@@ -30,7 +30,8 @@ def build_arch(config: dict, layout: TokenLayout) -> AnimaConfig:
         chunk=config.get("chunk", 16),
         grad_checkpoint=config.get("grad_checkpoint", True),
         rosa=config.get("rosa", False),
-        dea_layers=tuple(config.get("dea_layers", ())),
+        embed_attn_layers=tuple(config.get("embed_attn_layers", ())),
+        embed_attn_shared=config.get("embed_attn_shared", False),
     )
 
 
@@ -214,7 +215,8 @@ def train_ar(
                 "deepembed": arch.deepembed,
                 "grad_checkpoint": arch.grad_checkpoint,
                 "rosa": arch.rosa,
-                "dea_layers": list(arch.dea_layers),
+                "embed_attn_layers": list(arch.embed_attn_layers),
+                "embed_attn_shared": arch.embed_attn_shared,
                 "chunk": arch.chunk,
             },
             "vocab": vocab,

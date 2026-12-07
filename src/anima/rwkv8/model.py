@@ -26,8 +26,10 @@ class AnimaConfig:
     grad_checkpoint: bool = True
     # 在输入嵌入上叠加 ROSA（在线后缀自动机）给出的下一 token 预测
     rosa: bool = False
-    # 在这些层上额外并联一个 DeepEmbedAttention 头
-    dea_layers: tuple[int, ...] = ()
+    # 在这些层上额外并联一个 EmbedAttention 头
+    embed_attn_layers: tuple[int, ...] = ()
+    # 各层 embed_attn 共用同一张按 token 索引的调制表，对应 MSA2 的头共享 KV 记录
+    embed_attn_shared: bool = False
 
     @property
     def head_size(self) -> int:
@@ -41,6 +43,16 @@ class AnimaLM(nn.Module):
         super().__init__()
         self.cfg = cfg
         self.emb = nn.Embedding(cfg.layout.vocab_size, cfg.d_model)
+        head_dim = 256
+        if cfg.embed_attn_shared and cfg.embed_attn_layers:
+            # 共享表由主干注册一次，各层以引用方式复用，参数量与优化器状态只保留一份
+            self.embed_k_emb = nn.Embedding(cfg.layout.vocab_size, head_dim)
+            self.embed_v_emb = nn.Embedding(cfg.layout.vocab_size, cfg.d_model)
+            nn.init.ones_(self.embed_k_emb.weight)
+            nn.init.ones_(self.embed_v_emb.weight)
+        else:
+            self.embed_k_emb = None
+            self.embed_v_emb = None
         self.blocks = nn.ModuleList(
             RWKV8Block(
                 cfg.d_model,
@@ -48,7 +60,9 @@ class AnimaLM(nn.Module):
                 cfg.ffn_ratio,
                 vocab_size=cfg.layout.vocab_size if cfg.deepembed else 0,
                 chunk=cfg.chunk,
-                dea_vocab=cfg.layout.vocab_size if index in cfg.dea_layers else 0,
+                embed_attn_vocab=cfg.layout.vocab_size if index in cfg.embed_attn_layers else 0,
+                embed_k_emb=self.embed_k_emb if index in cfg.embed_attn_layers else None,
+                embed_v_emb=self.embed_v_emb if index in cfg.embed_attn_layers else None,
             )
             for index in range(cfg.n_layer)
         )

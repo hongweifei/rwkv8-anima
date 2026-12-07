@@ -33,7 +33,7 @@ config = AnimaConfig(
     chunk=48,
     grad_checkpoint=True,
     rosa=True,
-    dea_layers=tuple(range(n_layer)),
+    embed_attn_layers=tuple(range(n_layer)),
 )
 model = AnimaLM(config).to(device)
 optimizer = torch.optim.AdamW(model.parameters(), lr=1e-4)

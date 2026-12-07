@@ -81,7 +81,7 @@ def bench_ar(path: Path, data_root: Path, device: torch.device) -> None:
         deepembed=config["deepembed"],
         chunk=config["chunk"],
         rosa=config.get("rosa", False),
-        dea_layers=tuple(config.get("dea_layers", ())),
+        embed_attn_layers=tuple(config.get("embed_attn_layers", ())),
     )
     model = AnimaLM(arch).to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=config["lr"])

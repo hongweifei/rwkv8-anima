@@ -1,0 +1,28 @@
+data: data/dataset
+output: out/vq-256b
+device: auto
+
+# 压缩倍率 8：256px 长边对应 32×32 的码网格，与前一版码数相同
+downsample: 8
+# 解码器通道与潜维加宽，把重建锐度从 32% 提上去
+base_channels: 160
+latent_dim: 384
+codebook_size: 16384
+
+# 码字使用率按指数滑动统计，低于 1/码本大小 的死码用当前批编码输出重置
+restart_threshold: 1.0
+usage_decay: 0.99
+
+buckets:
+  - [32, 32]
+  - [24, 32]
+  - [32, 24]
+  - [18, 32]
+
+# 加大容量后延长训练，观测重建是否继续下降
+epochs: 10
+batch_size: 24
+lr: 0.00015
+num_workers: 16
+log_interval: 20
+bf16: true

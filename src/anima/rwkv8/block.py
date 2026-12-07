@@ -1,12 +1,13 @@
-"""主干单块：RWKV-7 时间混合 + 通道混合，带 RWKV-8 的 DeepEmbed。
+"""主干单块：RWKV-7 时间混合 + 通道混合，叠加 RWKV-8 的 DeepEmbed 与嵌入调制注意力。
 
 时序混合沿用 RWKV-7 的广义 delta 规则递推，公式与官方 numpy 参考实现
 （RWKV-LM/rwkv_v7/rwkv_v7_numpy.py）逐项对应。
 
 RWKV-8（Heron）公布的特性包括 DeepEmbed、DeepEmbedAttention 与 ROSA 三项，都是在
-RWKV-7 结构上叠加的机制。本模块实现 DeepEmbed：每层 FFN 按输入 token 索引取一个
-可学习向量，乘到该层 FFN 输出上，即 ``out * deepemb(idx)``。向量按 1 初始化，训练
-起点等价于不加调制，随训练学习各自的缩放。DeepEmbedAttention 与 ROSA 未实现。
+RWKV-7 结构上叠加的机制。三者在本模块与模型层都已落地：DeepEmbed 让每层 FFN 按输入
+token 索引取一个可学习向量，乘到该层 FFN 输出上，即 ``out * deepemb(idx)``，向量按
+1 初始化；嵌入调制注意力按层选择性启用，token 调制表可由各层共享，见 embed_attn.py；
+ROSA 见 rosa.py。
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ import math
 import torch
 from torch import nn
 
-from .dea import DeepEmbedAttention
+from .embed_attn import EmbedAttention
 from .wkv7_chunked import chunked_wkv, wkv_step
 
 LN_EPS = 1e-5
@@ -47,7 +48,9 @@ class RWKV8Block(nn.Module):
         ffn_ratio: float = 4.0,
         vocab_size: int = 0,
         chunk: int = 16,
-        dea_vocab: int = 0,
+        embed_attn_vocab: int = 0,
+        embed_k_emb: nn.Embedding | None = None,
+        embed_v_emb: nn.Embedding | None = None,
     ) -> None:
         super().__init__()
         if d_model % n_head != 0:
@@ -97,8 +100,12 @@ class RWKV8Block(nn.Module):
         if self.deepembed is not None:
             nn.init.ones_(self.deepembed.weight)
 
-        # DEA：按层选择性启用的因果注意力，键值经 32 维低秩投影与 token 嵌入重建
-        self.dea = DeepEmbedAttention(d_model, dea_vocab) if dea_vocab > 0 else None
+        # embed_attn：按层选择性启用的因果注意力，键值经 32 维低秩投影与 token 嵌入重建
+        self.embed_attn = (
+            EmbedAttention(d_model, embed_attn_vocab, k_emb=embed_k_emb, v_emb=embed_v_emb)
+            if embed_attn_vocab > 0
+            else None
+        )
 
     def time_mixing(self, x: torch.Tensor) -> torch.Tensor:
         batch, steps, _ = x.shape
@@ -172,18 +179,18 @@ class RWKV8Block(nn.Module):
     def forward(self, x: torch.Tensor, tokens: torch.Tensor | None = None) -> torch.Tensor:
         hidden = self.ln1(x)
         x = x + self.time_mixing(hidden)
-        if self.dea is not None and tokens is not None:
-            x = x + self.dea(hidden, tokens)
+        if self.embed_attn is not None and tokens is not None:
+            x = x + self.embed_attn(hidden, tokens)
         x = x + self.channel_mixing(x, tokens)
         return x
 
     def init_state(self, batch: int, length: int, device, dtype) -> dict:
-        """生成用的逐块状态：WKV 递归状态、两处 token shift 的历史、DEA 缓存。"""
+        """生成用的逐块状态：WKV 递归状态、两处 token shift 的历史、embed_attn 缓存。"""
         return {
             "wkv": torch.zeros(batch, self.n_head, self.head_size, self.head_size, device=device, dtype=dtype),
             "shift_mix": None,
             "shift_ffn": None,
-            "dea": self.dea.init_cache(batch, length, device, dtype) if self.dea is not None else None,
+            "embed_attn": self.embed_attn.init_cache(batch, length, device, dtype) if self.embed_attn is not None else None,
         }
 
     def step(self, x: torch.Tensor, tokens: torch.Tensor, state: dict) -> torch.Tensor:
@@ -240,8 +247,8 @@ class RWKV8Block(nn.Module):
         bonus = (r * k * self.r_k).sum(dim=-1, keepdim=True) * v
         x = x + self.Wo((y + bonus.reshape(batch, 1, self.d_model)) * g)
 
-        if self.dea is not None and state["dea"] is not None:
-            x = x + self.dea.step(hidden, tokens, state["dea"])
+        if self.embed_attn is not None and state["embed_attn"] is not None:
+            x = x + self.embed_attn.step(hidden, tokens, state["embed_attn"])
 
         h = self.ln2(x)
         prev_ffn = state["shift_ffn"]

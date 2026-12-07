@@ -77,7 +77,7 @@ def test_language_model_trains_and_generates_on_cpu() -> None:
         ffn_ratio=2.0,
         deepembed=True,
         rosa=True,
-        dea_layers=(0,),
+        embed_attn_layers=(0,),
         chunk=4,
         grad_checkpoint=False,
     )

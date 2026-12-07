@@ -21,7 +21,7 @@ def main() -> None:
     parser.add_argument("--tokens", type=int, default=64 * 64)
     parser.add_argument("--codebook", type=int, default=4096)
     parser.add_argument("--layers", type=int, default=12)
-    parser.add_argument("--dea", action="store_true", default=True)
+    parser.add_argument("--embed-attn", action="store_true", default=True)
     options = parser.parse_args()
 
     device = resolve_device()
@@ -35,7 +35,7 @@ def main() -> None:
         ffn_ratio=4.0,
         deepembed=True,
         rosa=True,
-        dea_layers=tuple(range(options.layers)) if options.dea else (),
+        embed_attn_layers=tuple(range(options.layers)) if options.embed_attn else (),
         chunk=48,
         grad_checkpoint=False,
     )
