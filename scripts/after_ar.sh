@@ -16,7 +16,7 @@ for preset in "1girl, solo, smile" "1boy, solo, upper body" "landscape, scenery,
     echo "采样 $preset"
     ./.venv/bin/anima sample \
         --checkpoint out/ar/best.pt \
-        --vq-checkpoint out/vq-256/best.pt \
+        --vq-checkpoint out/vq-256-3s/best.pt \
         --prompt "$preset" \
         --grid 32x32 --num 4 \
         --output "out/ar256-${slug}.png" 2>&1 | tail -2

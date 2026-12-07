@@ -12,6 +12,9 @@ __pycache__/
 .ruff_cache/
 *.egg-info/
 
+# 测试临时目录
+pytest-of-*/
+
 # 编辑器
 .vscode/
 .idea/

@@ -28,4 +28,4 @@ done
 
 echo "样本总数 $(ls data/dataset/images | wc -l)"
 ./.venv/bin/anima vocab --out data/dataset --min-count 20 --max-size 10000
-$PY scripts/pipeline.py --vq-config configs/vq.yaml --ar-config configs/ar.yaml
+$PY scripts/pipeline.py --vq-config configs/vq-256-3s.yaml --ar-config configs/ar.yaml

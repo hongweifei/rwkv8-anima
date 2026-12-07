@@ -16,7 +16,7 @@ from anima.data.buckets import make_buckets
 from anima.vq import RVQVAE
 
 parser = argparse.ArgumentParser()
-parser.add_argument("--checkpoint", default="out/vq-15w/best-clean.pt")
+parser.add_argument("--checkpoint", default="out/vq-256-3s/best.pt")
 parser.add_argument("--count", type=int, default=6)
 parser.add_argument("--threads", type=int, default=8)
 args = parser.parse_args()
@@ -30,6 +30,7 @@ model = RVQVAE(
     base_channels=config["base_channels"],
     latent_dim=config["latent_dim"],
     codebook_size=config["codebook_size"],
+    n_stages=config.get("n_stages", 1),
     usage_decay=config.get("usage_decay", 0.99),
 )
 model.load_state_dict(state["model"])

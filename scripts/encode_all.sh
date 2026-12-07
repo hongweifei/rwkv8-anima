@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
-# 等分词器训练退出后全量重编码，并核对码数、记录数与标签行数一致。
+# 等量化器训练退出后全量重编码，并核对码数、记录数与标签行数一致。
 set -uo pipefail
 
 cd "$(dirname "$0")/.."
+VQ=out/vq-256-3s
 
-echo "等待分词器 $(date +%H:%M)"
+echo "等待量化器 $(date +%H:%M)"
 while pgrep -f "anima train-vq" > /dev/null; do sleep 60; done
-echo "分词器已退出 $(date +%H:%M)"
+echo "量化器已退出 $(date +%H:%M)"
 
-ls -l out/vq/best.pt out/vq/last.pt
+ls -l "$VQ/best.pt" "$VQ/last.pt"
 
-./.venv/bin/anima encode --checkpoint out/vq/best.pt --data data/dataset 2>&1 | tail -3
+./.venv/bin/anima encode --checkpoint "$VQ/best.pt" --data data/dataset 2>&1 | tail -3
 
 ./.venv/bin/python - <<'EOF'
 import numpy as np

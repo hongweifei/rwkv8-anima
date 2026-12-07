@@ -20,7 +20,7 @@ from anima.visual import save_image_grid
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--ar", type=Path, default=Path("out/ar/best.pt"))
-    parser.add_argument("--vq", type=Path, default=Path("out/vq/best-clean.pt"))
+    parser.add_argument("--vq", type=Path, default=Path("out/vq-256-3s/best.pt"))
     parser.add_argument("--data", type=Path, default=Path("data/dataset"))
     parser.add_argument("--grid", default="32x32", help="取该网格下的样本，格式 高x宽")
     parser.add_argument("--ratio", type=float, default=0.5, help="作为前缀的真实码占比")

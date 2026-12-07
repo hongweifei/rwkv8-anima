@@ -1,7 +1,7 @@
 """按顺序执行：量化器训练 → 离散码编码 → 自回归主干训练 → 采样。
 
 断点存在时自动续训；任一步非零退出即中止，不带着坏权重继续。
-用法：python scripts/pipeline.py --vq-config configs/vq.yaml --ar-config configs/ar.yaml
+用法：python scripts/pipeline.py --vq-config configs/vq-256-3s.yaml --ar-config configs/ar.yaml
 """
 
 from __future__ import annotations
@@ -10,6 +10,8 @@ import argparse
 import subprocess
 import sys
 from pathlib import Path
+
+from anima.config import load_config
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "out"
@@ -46,7 +48,7 @@ def maybe_resume(*parts: str) -> list[str]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--vq-config", type=Path, default=ROOT / "configs/vq.yaml")
+    parser.add_argument("--vq-config", type=Path, default=ROOT / "configs/vq-256-3s.yaml")
     parser.add_argument("--ar-config", type=Path, default=ROOT / "configs/ar.yaml")
     parser.add_argument("--data", type=Path, default=ROOT / "data/dataset")
     parser.add_argument("--prompt", default="1girl, solo, smile")
@@ -56,13 +58,15 @@ def main() -> None:
     options = parser.parse_args()
 
     OUT.mkdir(parents=True, exist_ok=True)
-    vq_best = OUT / "vq/best.pt"
+    # 权重路径取自配置里的 output，量化器换代时不必改脚本
+    vq_out = Path(load_config(options.vq_config)["output"])
+    vq_best = vq_out / "best.pt"
     ar_last = OUT / "ar/last.pt"
 
     if not options.skip_vq:
         run(
             "训练量化器",
-            ["train-vq", "--config", str(options.vq_config), *maybe_resume("vq", "last.pt")],
+            ["train-vq", "--config", str(options.vq_config), *maybe_resume(vq_out, "last.pt")],
             "vq-train.log",
         )
     if not vq_best.exists():
