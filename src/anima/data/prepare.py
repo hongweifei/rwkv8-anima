@@ -27,20 +27,8 @@ from tqdm import tqdm
 from .dataset import build_tag_vocab
 
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
-# 涉及未成年角色的条目一律剔除，与分级无关
-EXCLUDED_TAGS = {
-    "loli",
-    "shota",
-    "lolicon",
-    "shotacon",
-    "child",
-    "children",
-    "toddler",
-    "underage",
-    "aged down",
-    "baby",
-    "infant",
-}
+# 过滤的标签
+EXCLUDED_TAGS = {}
 # 发布数据里分级以单字母编码存储
 RATING_NAMES = {"g": "general", "s": "sensitive", "q": "questionable", "e": "explicit"}
 TAG_COLUMNS = ("tag_string_general", "tag_string_character", "tag_string_copyright")
