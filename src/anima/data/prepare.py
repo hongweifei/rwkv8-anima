@@ -28,10 +28,13 @@ from .dataset import build_tag_vocab
 
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
 # 过滤的标签
-EXCLUDED_TAGS = {}
+EXCLUDED_TAGS: set[str] = set()
 # 发布数据里分级以单字母编码存储
 RATING_NAMES = {"g": "general", "s": "sensitive", "q": "questionable", "e": "explicit"}
 TAG_COLUMNS = ("tag_string_general", "tag_string_character", "tag_string_copyright")
+# 比例超出比例桶覆盖范围（1:4 到 4:1）的图，裁到最近桶后只剩不足六成画面，
+# 保留下来只会让主干学到被拉伸的构图，因此整理阶段直接跳过
+MAX_ASPECT = 4.0
 
 
 def _resize_long_side(image: Image.Image, long_side: int) -> Image.Image:
@@ -57,6 +60,8 @@ def _write_sample(
         return False
     # 保留原始比例，只按长边缩放；训练时再按所选比例桶裁切到目标尺寸
     image = _resize_long_side(image, long_side)
+    if max(image.size) / min(image.size) > MAX_ASPECT:
+        return False
     image.save(target, quality=92)
     record = {"post_id": post_id, "tags": tags, "size": list(image.size)}
     tags_file.write(json.dumps(record, ensure_ascii=False) + "\n")

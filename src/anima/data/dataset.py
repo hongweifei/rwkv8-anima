@@ -23,7 +23,7 @@ def _read_records(root: Path) -> list[dict]:
         return [json.loads(line) for line in handle if line.strip()]
 
 
-def build_tag_vocab(root: Path, min_count: int = 20, max_size: int = 2000) -> list[str]:
+def build_tag_vocab(root: Path, min_count: int = 20, max_size: int = 10000) -> list[str]:
     """按出现频次截取标签词表，写入 tag_vocab.json。"""
     counts: dict[str, int] = {}
     for record in _read_records(root):

@@ -44,7 +44,7 @@ def prepare(
 def vocab(
     out: Path = typer.Option(Path("data/dataset"), help="数据集目录"),
     min_count: int = typer.Option(20, help="标签进词表的最低出现次数"),
-    max_size: int = typer.Option(8000, help="词表最多保留的标签数"),
+    max_size: int = typer.Option(10000, help="词表最多保留的标签数"),
 ) -> None:
     """按出现频次重建标签词表。"""
     tags = build_tag_vocab(out, min_count=min_count, max_size=max_size)
