@@ -6,7 +6,7 @@ from pathlib import Path
 
 import typer
 
-from .data import DEFAULT_RATINGS, build_tag_vocab, load_tag_vocab, prepare_source
+from .data import build_tag_vocab, load_tag_vocab, prepare_source
 from .encode import encode_dataset as run_encode
 from .sample import sample_images
 from .train_ar import train_ar
@@ -20,21 +20,20 @@ def prepare(
     source: Path = typer.Argument(..., help="分片路径（zip 或 tar）"),
     out: Path = typer.Option(Path("data/dataset"), help="输出目录"),
     long_side: int = typer.Option(576, help="按长边缩放的像素尺寸，保留原始比例"),
-    min_short_side: int = typer.Option(288, help="最短边下限，低于该值的图丢弃"),
     parquet: Path | None = typer.Option(None, exists=True, help="tar 分片对应的 posts parquet"),
-    min_score: int = typer.Option(0, help="tar 分片的最低评分"),
-    ratings: str = typer.Option(",".join(DEFAULT_RATINGS), help="tar 分片保留的分级，逗号分隔"),
+    min_score: int | None = typer.Option(None, help="tar 分片的最低评分，留空表示不限制"),
+    ratings: str = typer.Option("", help="tar 分片保留的分级，逗号分隔，留空表示全部分级"),
     limit: int = typer.Option(0, help="最多新增张数，0 表示不限制"),
 ) -> None:
     """把分片整理为保留比例的图片与标签行。"""
+    allowed = tuple(item.strip() for item in ratings.split(",") if item.strip())
     added = prepare_source(
         source,
         out,
         long_side=long_side,
         parquet=parquet,
         min_score=min_score,
-        allowed_ratings=tuple(item.strip() for item in ratings.split(",") if item.strip()),
-        min_short_side=min_short_side,
+        allowed_ratings=allowed or None,
         limit=limit or None,
     )
     vocab = load_tag_vocab(out)

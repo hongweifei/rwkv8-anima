@@ -1,8 +1,8 @@
-# 数据与训练产物不入库
-data/
-out/
-runs/
-.cache/
+# 数据与训练产物不入库。只锚定仓库根下的 data，避免吞掉 src/anima/data 源码包
+/data/
+/out/
+/runs/
+/.cache/
 
 # Python
 __pycache__/

@@ -22,8 +22,7 @@ for shard in 0000 0001 0002 0003 0004 0005 0006 0007 0008 0009 0010 0011 0012 00
         curl -sL --retry 3 --retry-all-errors -C - -o "$archive" "$HF/original/data-${shard}.tar"
     fi
     echo "整理分片 ${shard}"
-    $PY -m anima.cli prepare "$archive" --out data/dataset --parquet "$PARQUET" \
-        --long-side 576 --min-short-side 288
+    $PY -m anima.cli prepare "$archive" --out data/dataset --parquet "$PARQUET" --long-side 576
 done
 
 echo "样本总数 $(ls data/dataset/images | wc -l)"
